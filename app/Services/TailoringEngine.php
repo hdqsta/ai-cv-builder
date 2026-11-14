@@ -123,6 +123,10 @@ class TailoringEngine
         $sanitized = $this->sanitizeGenericSummary($masterProfile, $decoded);
         $decoded = $sanitized['decoded'];
 
+        // 3.7. Finished projects/experiences: base-form opening verbs => past tense (safe list only).
+        $tense = $this->normalizeBulletTense($decoded);
+        $decoded = $tense['decoded'];
+
         $warnings = $this->checkFaithfulness($masterProfile, $decoded, $outputLanguage);
         $decoded['warnings'] = $warnings;
 
@@ -144,6 +148,9 @@ class TailoringEngine
         }
         if ($sanitized['changes'] !== []) {
             $decoded['meta']['sanitized'] = $sanitized['changes'];
+        }
+        if ($tense['changes'] !== []) {
+            $decoded['meta']['tense_normalized'] = $tense['changes'];
         }
 
         // 4. Save successful tailored CV raw output
@@ -286,6 +293,22 @@ class TailoringEngine
             }
 
             [$project, $log] = $this->sanitizeProjectBullets($master, $normalized[$id]);
+
+            // Projects are finished work: base-form opening verbs become past tense (safe list only).
+            foreach ($project['bullet_points'] as $b => $bullet) {
+                [$content, $changed] = $this->toPastTenseBullet((string) $bullet['content']);
+                if ($changed) {
+                    $log[] = [
+                        'source_id' => $id,
+                        'source_bullet_id' => (string) $bullet['source_bullet_id'],
+                        'action' => 'tense_fixed',
+                        'before' => (string) $bullet['content'],
+                        'after' => $content,
+                    ];
+                    $project['bullet_points'][$b]['content'] = $content;
+                }
+            }
+
             $projects[] = $project;
             array_push($sanitized, ...$log);
         }
@@ -692,6 +715,7 @@ STRICT RULES:
    NO VERB DRIFT: never add a verb/activity absent from the source bullet (documented, designed, led, managed, architected, optimized, reduced, ...). Only re-order wording and pick JD keywords that match facts already in the source bullet. Keep numbers in the bullet they came from.
 5. BULLET LIMIT: output AT MOST as many bullets as the source project has (a project with 2 source bullets gets 2 or fewer — never 3 or 4). One source bullet becomes one output bullet; never split a bullet, never merge bullets, never pull facts from another bullet. EVERY output bullet MUST carry a `source_bullet_id` copied from the input, and each `source_bullet_id` may be used only ONCE per project.
 6. `tech_stack` may only contain technologies already listed for that project's `tech_stack` in the input.
+6b. PAST TENSE: projects are finished work. In English start every bullet with a past-tense verb ("Built", "Developed", "Integrated", "Designed", "Implemented"), never a base form ("Build", "Develop", "Integrate").
 7. Output ONLY valid JSON, no markdown fences, no commentary.
 
 TARGET JOB DESCRIPTION:
@@ -921,6 +945,10 @@ STRICT HARD CONSTRAINTS (CRITICAL - DO NOT VIOLATE):
    - Keep the source's main verb (or a plain synonym). If a JD keyword has no matching fact in the source bullet, leave it out of that bullet.
    - Numbers and qualifiers (counts, percentages, access levels) must stay in the SAME bullet they came from, with the same unit/context. Never move a number to a different bullet.
    - FORBIDDEN generic phrases anywhere (summary and bullets): "proven ability", "proven track record", "highly motivated", "eager to contribute", "strong passion", "passionate", "high aptitude", "rapidly mastering", "quick/fast learner", "self-motivated", "team player", "hard-working", "dynamic team", "cutting-edge", "seeking opportunities".
+
+16. PAST TENSE FOR FINISHED WORK:
+   - Every bullet of a project and of an experience that has an `end_date` describes finished work: start it with a past-tense verb ("Built", "Developed", "Integrated", "Designed", "Implemented"), never a base form ("Build", "Develop", "Integrate"). In Bahasa Indonesia mode keep the normal active verb ("Membangun", "Mengembangkan").
+   - Only an ongoing experience (`end_date` null) may use the present tense.
 
 USER ADDITIONAL INSTRUCTIONS (apply after the hard constraints above — never at the cost of them):
 {$customInstructionsSection}
@@ -1459,9 +1487,86 @@ PROMPT;
             'deliver' => 'delivered', 'ship' => 'shipped', 'verify' => 'verified', 'reconcile' => 'reconciled',
             'validate' => 'validated', 'configure' => 'configured', 'migrate' => 'migrated', 'debug' => 'debugged',
             'monitor' => 'monitored', 'process' => 'processed', 'prepare' => 'prepared', 'coordinate' => 'coordinated',
+            'design' => 'designed', 'refactor' => 'refactored', 'optimize' => 'optimized', 'manage' => 'managed',
         ];
 
         return $map[mb_strtolower($verb)] ?? null;
+    }
+
+    /**
+     * Opening verbs converted to past tense in finished bullets. Deliberately excludes words that
+     * often open a bullet as a NOUN ("Test cases ...", "Process ...", "Monitor ...").
+     */
+    protected const TENSE_SAFE_VERBS = [
+        'build', 'develop', 'implement', 'integrate', 'design', 'create', 'deploy', 'maintain', 'write',
+        'analyze', 'analyse', 'automate', 'deliver', 'verify', 'reconcile', 'validate', 'configure',
+        'migrate', 'prepare', 'coordinate', 'refactor', 'optimize', 'manage',
+    ];
+
+    /**
+     * "Build X" => "Built X" when the first word is a safe base-form verb; anything else is left as-is.
+     *
+     * @return array{0: string, 1: bool} [content, changed]
+     */
+    protected function toPastTenseBullet(string $content): array
+    {
+        if (!preg_match('/^(\s*)([A-Za-z]+)\b(.*)$/su', $content, $m)) {
+            return [$content, false];
+        }
+
+        $word = mb_strtolower($m[2]);
+        if (!in_array($word, self::TENSE_SAFE_VERBS, true)) {
+            return [$content, false];
+        }
+
+        $past = $this->pastTense($word);
+        if ($past === null) {
+            return [$content, false];
+        }
+
+        if (ctype_upper(mb_substr($m[2], 0, 1))) {
+            $past = mb_strtoupper(mb_substr($past, 0, 1)) . mb_substr($past, 1);
+        }
+
+        return [$m[1] . $past . $m[3], true];
+    }
+
+    /**
+     * Apply toPastTenseBullet() to every project bullet and to bullets of experiences that have ended.
+     *
+     * @return array{decoded: array, changes: array<int, array<string, string>>}
+     */
+    protected function normalizeBulletTense(array $decoded): array
+    {
+        $changes = [];
+
+        foreach (['experiences', 'projects'] as $section) {
+            foreach ($decoded['tailored_cv'][$section] ?? [] as $e => $entry) {
+                if ($section === 'experiences') {
+                    $end = mb_strtolower(trim((string) ($entry['end_date'] ?? '')));
+                    if (in_array($end, ['', 'null', 'present', 'now', 'sekarang', 'current'], true)) {
+                        continue; // ongoing role: present tense is fine
+                    }
+                }
+
+                foreach ($entry['bullet_points'] ?? [] as $b => $bullet) {
+                    if (!is_array($bullet)) {
+                        continue;
+                    }
+                    [$content, $changed] = $this->toPastTenseBullet((string) ($bullet['content'] ?? ''));
+                    if ($changed) {
+                        $changes[] = [
+                            'location' => "{$section}[" . ($entry['company'] ?? $entry['name'] ?? '?') . '] bullet #' . ($bullet['source_bullet_id'] ?? ''),
+                            'before' => (string) $bullet['content'],
+                            'after' => $content,
+                        ];
+                        $decoded['tailored_cv'][$section][$e]['bullet_points'][$b]['content'] = $content;
+                    }
+                }
+            }
+        }
+
+        return ['decoded' => $decoded, 'changes' => $changes];
     }
 
     /**

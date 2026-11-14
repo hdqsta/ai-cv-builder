@@ -334,4 +334,26 @@ class TailoringProjectsTest extends TestCase
         }));
         $this->assertStringContainsString('tidak bisa dibersihkan otomatis', implode(' | ', $warnings));
     }
+
+    // ---- Past tense ----------------------------------------------------------
+
+    public function test_tailor_projects_converts_base_form_bullets_to_past_tense(): void
+    {
+        $this->fakeSequence($this->reply([
+            $this->b1 => 'Implement unit tests for the parsing logic.',
+            $this->b2 => 'Build a dashboard that tracks 250 service activations.',
+        ]));
+
+        $cv = $this->newSession();
+        $projects = app(TailoringEngine::class)->tailorProjects($cv, $this->masterProjects())['projects'];
+
+        $this->assertSame(
+            ['Implemented unit tests for the parsing logic.', 'Built a dashboard that tracks 250 service activations.'],
+            $this->contents($projects)
+        );
+        $this->assertSame(['tense_fixed', 'tense_fixed'], array_column($cv->refresh()->tailored_cv_raw['meta']['projects_sanitized'], 'action'));
+
+        $prompt = Http::recorded()[0][0]->data()['contents'][0]['parts'][0]['text'];
+        $this->assertStringContainsString('PAST TENSE: projects are finished work', $prompt);
+    }
 }

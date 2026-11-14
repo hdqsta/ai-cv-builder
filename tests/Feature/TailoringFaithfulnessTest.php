@@ -602,4 +602,48 @@ class TailoringFaithfulnessTest extends TestCase
         $this->assertTrue($raw['meta']['faithfulness_retry']['applied']);
         $this->assertSame('Informatics graduate proficient in Laravel and MySQL.', $raw['tailored_cv']['summary']);
     }
+
+    // ---- Past tense for finished work ---------------------------------------
+
+    public function test_generate_converts_base_form_verbs_to_past_tense_for_finished_work(): void
+    {
+        $out = $this->cvOutput(
+            'Informatics graduate who built Laravel applications.',
+            'Implement unit tests for the parsing logic.',
+            'Test cases written for the dashboard that tracks 250 service activations.', // noun "Test": untouched
+            'Verify BAST documents with read-only level access.'                         // finished experience
+        );
+
+        Http::fake(['generativelanguage.googleapis.com/*' => Http::response($this->geminiReply($out))]);
+
+        $cv = $this->newSession();
+        app(TailoringEngine::class)->generate($cv);
+        $raw = $cv->refresh()->tailored_cv_raw;
+
+        $projectBullets = array_column($raw['tailored_cv']['projects'][0]['bullet_points'], 'content');
+        $this->assertSame('Implemented unit tests for the parsing logic.', $projectBullets[0]);
+        $this->assertSame('Test cases written for the dashboard that tracks 250 service activations.', $projectBullets[1]);
+        $this->assertSame('Verified BAST documents with read-only level access.', $raw['tailored_cv']['experiences'][0]['bullet_points'][0]['content']);
+
+        $this->assertCount(2, $raw['meta']['tense_normalized']);
+        $prompt = Http::recorded()[0][0]->data()['contents'][0]['parts'][0]['text'];
+        $this->assertStringContainsString('PAST TENSE FOR FINISHED WORK', $prompt);
+    }
+
+    public function test_ongoing_experience_and_unknown_verbs_are_left_alone(): void
+    {
+        $decoded = $this->cvOutput('S.', 'Spearhead unit tests for the parsing logic.', null, 'Verify BAST documents.');
+        $decoded['tailored_cv']['experiences'][0]['end_date'] = null; // still working there
+
+        $result = $this->invokeEngine('normalizeBulletTense', $decoded);
+
+        $this->assertSame([], $result['changes']);
+        $this->assertSame('Verify BAST documents.', $result['decoded']['tailored_cv']['experiences'][0]['bullet_points'][0]['content']);
+        $this->assertSame('Spearhead unit tests for the parsing logic.', $result['decoded']['tailored_cv']['projects'][0]['bullet_points'][0]['content']);
+
+        foreach (['Build' => 'Built', 'Develop' => 'Developed', 'Integrate' => 'Integrated', 'Design' => 'Designed', 'Implement' => 'Implemented'] as $base => $past) {
+            $this->assertSame(["{$past} the module.", true], $this->invokeEngine('toPastTenseBullet', "{$base} the module."));
+        }
+        $this->assertSame(['Builds the module.', false], $this->invokeEngine('toPastTenseBullet', 'Builds the module.'));
+    }
 }
