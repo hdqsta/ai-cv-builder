@@ -12,6 +12,22 @@
         $isTailoringStageFailed = $generatedCv->status->value === 'failed' && !$hasTailoredRaw;
     @endphp
 
+    @if ($generatedCv->is_mock)
+        <div class="p-5 rounded-2xl border-2 border-red-500 bg-red-950/60 text-red-100 shadow-lg" role="alert" data-mock-banner>
+            <div class="text-lg font-extrabold tracking-wide text-red-300">MOCK RESULT</div>
+            <p class="text-sm mt-1">Sesi ini dihasilkan oleh engine mock lokal (GEMINI_API_KEY kosong atau <code>mock</code>), bukan oleh AI. Isinya placeholder. Download PDF/DOCX dinonaktifkan; isi API key yang valid lalu generate ulang.</p>
+        </div>
+    @endif
+
+    @if (!$generatedCv->is_mock && !empty($generatedCv->pdf_stats['warnings']))
+        <div class="p-4 rounded-2xl border border-amber-500/50 bg-amber-950/40 text-amber-100 text-xs space-y-1" data-pdf-warnings>
+            <div class="font-bold text-amber-300">Peringatan PDF (ekspor terakhir)</div>
+            @foreach ($generatedCv->pdf_stats['warnings'] as $pdfWarning)
+                <div>&bull; {{ $pdfWarning }}</div>
+            @endforeach
+        </div>
+    @endif
+
     <!-- Top Header & Status Banner -->
     <div class="glass-panel p-6 sm:p-8 rounded-3xl border border-slate-800 shadow-2xl flex flex-col md:flex-row items-start md:items-center justify-between gap-6 relative overflow-hidden ai-sparkle-bg">
         <div class="space-y-2">
@@ -84,6 +100,10 @@
         <!-- Header Action Buttons -->
         <div class="flex items-center gap-3 flex-wrap">
             @if ($hasFinal || ($generatedCv->is_instant_check && empty($generatedCv->raw_cv_text) && $generatedCv->status->value === 'completed'))
+                @if ($generatedCv->is_mock)
+                <span class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-800 text-slate-500 font-bold text-xs border border-slate-700 cursor-not-allowed" aria-disabled="true" title="Dinonaktifkan: hasil MOCK">Download PDF (dinonaktifkan)</span>
+                <span class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-800 text-slate-500 font-bold text-xs border border-slate-700 cursor-not-allowed" aria-disabled="true" title="Dinonaktifkan: hasil MOCK">Download Word (dinonaktifkan)</span>
+                @else
                 <a href="{{ route('tailoring.pdf', $generatedCv) }}" target="_blank" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-xs shadow-lg shadow-emerald-950/40 border border-emerald-400/30 transition-all hover:scale-[1.02]">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
@@ -96,6 +116,7 @@
                     </svg>
                     <span>Download Word (.docx)</span>
                 </a>
+                @endif
             @endif
 
             {{-- promote to tailoring button (only for instant check, completed state, NOT raw pdf upload) --}}
@@ -779,12 +800,17 @@
 
                 <div class="flex items-center gap-3">
                     @if ($hasFinal)
+                        @if ($generatedCv->is_mock)
+                        <span class="px-4 py-2.5 rounded-xl bg-slate-800 text-xs font-semibold text-slate-500 border border-slate-700 cursor-not-allowed" aria-disabled="true">Pratinjau PDF (MOCK)</span>
+                        <span class="px-4 py-2.5 rounded-xl bg-slate-800 text-xs font-semibold text-slate-500 border border-slate-700 cursor-not-allowed" aria-disabled="true">Download Word (MOCK)</span>
+                        @else
                         <a href="{{ route('tailoring.pdf', $generatedCv) }}" target="_blank" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 border border-slate-700 transition-colors">
                             Pratinjau PDF
                         </a>
                         <a href="{{ route('tailoring.docx', $generatedCv) }}" class="px-4 py-2.5 rounded-xl bg-blue-900/40 hover:bg-blue-800/60 text-xs font-semibold text-blue-300 border border-blue-700/60 transition-colors">
                             Download Word (.docx)
                         </a>
+                        @endif
                     @endif
 
                     <button type="submit" class="px-6 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 hover:from-indigo-500 hover:to-pink-500 text-white font-bold text-xs shadow-xl shadow-indigo-600/30 border border-indigo-400/30 transition-all hover:scale-[1.02]">

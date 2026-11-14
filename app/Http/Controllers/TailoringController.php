@@ -19,6 +19,7 @@ use App\Services\TailoringEngine;
 use App\Services\MasterProfileFormatter;
 use App\Services\TextExtractor;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Response;
 use Illuminate\Support\Str;
@@ -461,10 +462,28 @@ class TailoringController extends Controller
     }
 
     /**
+     * Mock sessions contain placeholder text; exporting them could leak junk into a real application.
+     */
+    protected function mockExportBlocked(GeneratedCv $generatedCv, string $kind): Response|JsonResponse
+    {
+        $message = "Ekspor {$kind} diblokir: sesi #{$generatedCv->id} adalah MOCK RESULT (GEMINI_API_KEY kosong atau 'mock'). Isi API key yang valid lalu generate ulang.";
+
+        if (request()->query('format') === 'json' || request()->expectsJson()) {
+            return response()->json(['error' => $message, 'is_mock' => true], 409);
+        }
+
+        abort(409, $message);
+    }
+
+    /**
      * Download the final tailored CV as an ATS-friendly PDF.
      */
-    public function downloadPdf(GeneratedCv $generatedCv): Response|RedirectResponse
+    public function downloadPdf(GeneratedCv $generatedCv): Response|RedirectResponse|JsonResponse
     {
+        if ($generatedCv->is_mock) {
+            return $this->mockExportBlocked($generatedCv, 'PDF');
+        }
+
         // Guard check for raw pdf text check
         if (!empty($generatedCv->raw_cv_text)) {
             return redirect()->route('tailoring.review', $generatedCv)
@@ -491,13 +510,50 @@ class TailoringController extends Controller
         $dateStr = now()->format('Y-m-d');
         $fileName = "CV_{$sanitizedName}_{$dateStr}.pdf";
 
+        $output = $pdf->output();
+        $sizeBytes = strlen($output);
+        $pages = (int) $pdf->getDomPDF()->getCanvas()->get_page_count();
+
+        $maxBytes = (int) config('services.cv_export.max_bytes', 1048576);
+        $maxPages = (int) config('services.cv_export.max_pages', 2);
+
+        $warnings = [];
+        if ($sizeBytes > $maxBytes) {
+            $warnings[] = 'Ukuran PDF ' . round($sizeBytes / 1048576, 2) . ' MB melebihi batas ' . round($maxBytes / 1048576, 2) . ' MB; sebagian portal lamaran menolak file sebesar ini.';
+        }
+        if ($pages > $maxPages) {
+            $warnings[] = "PDF terdiri dari {$pages} halaman (lebih dari {$maxPages}); ringkas konten agar CV maksimal {$maxPages} halaman.";
+        }
+
+        $generatedCv->pdf_stats = [
+            'size_bytes' => $sizeBytes,
+            'pages' => $pages,
+            'warnings' => $warnings,
+            'generated_at' => now()->toIso8601String(),
+        ];
+        $generatedCv->save();
+
         // Opsional: ?save=nama-file menyimpan salinan PDF ke folder job-hunt (dipakai tugas harian lamaran)
+        $savedPath = null;
         $saveName = preg_replace('/[^A-Za-z0-9_\-]/', '', (string) request()->query('save', ''));
         if ($saveName !== '') {
-            $saveDir = 'C:\\Users\\User\\job-hunt\\pdf';
+            $saveDir = (string) config('services.cv_export.save_dir');
             if (is_dir($saveDir)) {
-                file_put_contents($saveDir . DIRECTORY_SEPARATOR . $saveName . '.pdf', $pdf->output());
+                $savedPath = $saveDir . DIRECTORY_SEPARATOR . $saveName . '.pdf';
+                file_put_contents($savedPath, $output);
+            } elseif (request()->query('format') === 'json') {
+                $warnings[] = "Folder tujuan simpan tidak ditemukan: {$saveDir}";
             }
+        }
+
+        if (request()->query('format') === 'json') {
+            return response()->json([
+                'path' => $savedPath,
+                'size_bytes' => $sizeBytes,
+                'pages' => $pages,
+                'is_mock' => (bool) $generatedCv->is_mock,
+                'warnings' => $warnings,
+            ]);
         }
 
         return $pdf->download($fileName);
@@ -506,8 +562,12 @@ class TailoringController extends Controller
     /**
      * Download the final tailored CV as an ATS-friendly DOCX document.
      */
-    public function downloadDocx(GeneratedCv $generatedCv): BinaryFileResponse|RedirectResponse
+    public function downloadDocx(GeneratedCv $generatedCv): BinaryFileResponse|RedirectResponse|JsonResponse
     {
+        if ($generatedCv->is_mock) {
+            return $this->mockExportBlocked($generatedCv, 'DOCX');
+        }
+
         // Guard check for raw pdf text check
         if (!empty($generatedCv->raw_cv_text)) {
             return redirect()->route('tailoring.review', $generatedCv)

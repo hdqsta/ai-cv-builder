@@ -38,6 +38,8 @@ class GeneratedCv extends Model
         'output_language',
         'ai_model',
         'custom_instructions',
+        'is_mock',
+        'pdf_stats',
     ];
 
     protected $casts = [
@@ -46,5 +48,7 @@ class GeneratedCv extends Model
         'ats_score' => 'array',
         'status' => CvStatus::class,
         'is_instant_check' => 'boolean',
+        'is_mock' => 'boolean',
+        'pdf_stats' => 'array',
     ];
 }

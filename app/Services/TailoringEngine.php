@@ -43,6 +43,8 @@ class TailoringEngine
             return;
         }
 
+        $generatedCv->is_mock = false;
+
         $outputLanguage = $generatedCv->output_language ?? 'id';
         $customInstructions = trim((string) ($generatedCv->custom_instructions ?? ''));
         $prompt = $this->buildSystemPrompt($masterProfile, $jobDescription, $outputLanguage, $customInstructions);
@@ -140,6 +142,10 @@ class TailoringEngine
         $apiKey = config('services.gemini.key');
 
         if (empty($apiKey) || $apiKey === 'mock') {
+            // Mock bullets must never reach an exported CV: flag the whole session.
+            $generatedCv->is_mock = true;
+            $generatedCv->save();
+
             return $this->mockTailoredProjects($masterProjects, $outputLanguage);
         }
 
@@ -791,6 +797,7 @@ PROMPT;
         ];
 
         $generatedCv->tailored_cv_raw = $mockOutput;
+        $generatedCv->is_mock = true;
         $generatedCv->status = CvStatus::Review;
         $generatedCv->save();
     }
