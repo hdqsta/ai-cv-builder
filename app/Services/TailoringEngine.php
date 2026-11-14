@@ -185,41 +185,156 @@ class TailoringEngine
             ?? config('services.gemini.tailoring_model')
             ?? config('services.gemini.model', 'gemini-3.1-flash-lite');
 
-        $url = "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent?key={$apiKey}";
         $prompt = $this->buildProjectTailoringPrompt($masterProjects, (string) $generatedCv->job_description, $outputLanguage);
+        $masterProfile = $this->formatter->toTailoringPayload()['master_profile'];
 
-        try {
-            $response = Http::timeout(120)
-                ->withHeaders(['Content-Type' => 'application/json'])
-                ->post($url, [
-                    'contents' => [
-                        ['parts' => [['text' => $prompt]]],
-                    ],
-                    'generationConfig' => [
-                        'responseMimeType' => 'application/json',
-                    ],
-                ]);
-
-            if ($response->failed()) {
-                return [];
-            }
-
-            $text = trim((string) ($response->json()['candidates'][0]['content']['parts'][0]['text'] ?? ''));
-
-            if (preg_match('/^```(?:json)?\s*([\s\S]*?)\s*```$/i', $text, $matches)) {
-                $text = trim($matches[1]);
-            }
-
-            $decoded = json_decode($text, true);
-
-            if (!is_array($decoded['projects'] ?? null)) {
-                return [];
-            }
-
-            return $this->normalizeTailoredProjects($masterProjects, $decoded['projects']);
-        } catch (\Throwable $e) {
+        $call = $this->callGemini($prompt, $model, (string) $apiKey);
+        if ($call['error'] !== null || empty($call['text'])) {
             return [];
         }
+
+        [$decoded] = $this->parseAiJson($call['text']);
+        if ($decoded === null || !is_array($decoded['projects'] ?? null)) {
+            return [];
+        }
+
+        $masterById = [];
+        foreach ($masterProjects as $master) {
+            $masterById[(string) ($master['id'] ?? '')] = $master;
+        }
+
+        $firstById = $this->indexProjectsBySourceId($decoded['projects']);
+
+        // Same checks as generate(): generic filler, overclaims, verb/number drift, unsupported tech.
+        $before = [];
+        foreach ($masterById as $id => $master) {
+            if (isset($firstById[$id])) {
+                $before[$id] = $this->retryableIssues($this->projectIssues($masterProfile, $master, $firstById[$id], $outputLanguage));
+            }
+        }
+
+        $chosen = $firstById;
+        $meta = [];
+        foreach ($before as $id => $issues) {
+            $score = $this->issueScore($issues);
+            $meta[$id] = ['attempted' => false, 'applied' => false, 'skor_before' => $score, 'skor_after' => $score];
+        }
+
+        $flagged = array_filter($before, fn (array $issues) => $issues !== []);
+
+        if ($flagged !== []) {
+            // ONE correction retry for the whole batch (never a loop); accepted per project.
+            $retryProjects = $this->retryProjects($prompt, $firstById, $flagged, $model, (string) $apiKey);
+
+            foreach ($flagged as $id => $issuesBefore) {
+                $meta[$id]['attempted'] = true;
+                $meta[$id]['issues_before'] = count($issuesBefore);
+                $meta[$id]['issues_after'] = count($issuesBefore);
+
+                if (isset($retryProjects['reason'])) {
+                    $meta[$id]['reason'] = $retryProjects['reason'];
+                    continue;
+                }
+
+                if (!isset($retryProjects['projects'][$id])) {
+                    $meta[$id]['reason'] = 'invalid_ids'; // project missing from the retry output
+                    continue;
+                }
+
+                $issuesAfter = $this->retryableIssues(
+                    $this->projectIssues($masterProfile, $masterById[$id], $retryProjects['projects'][$id], $outputLanguage)
+                );
+                $scoreAfter = $this->issueScore($issuesAfter);
+
+                if ($scoreAfter <= $meta[$id]['skor_before']
+                    && $this->countIssuesOfType($issuesAfter, 'generic') <= $this->countIssuesOfType($issuesBefore, 'generic')) {
+                    $chosen[$id] = $retryProjects['projects'][$id];
+                    $meta[$id]['applied'] = true;
+                    $meta[$id]['skor_after'] = $scoreAfter;
+                    $meta[$id]['issues_after'] = count($issuesAfter);
+                } else {
+                    $meta[$id]['reason'] = 'not_better';
+                    $meta[$id]['skor_after_rejected'] = $scoreAfter;
+                }
+            }
+        }
+
+        $this->recordProjectsMeta($generatedCv, ['retry' => $meta]);
+
+        return $this->normalizeTailoredProjects($masterProjects, array_values($chosen));
+    }
+
+    /**
+     * Index AI project entries by source_id (first occurrence wins).
+     *
+     * @return array<string, array>
+     */
+    protected function indexProjectsBySourceId(array $projects): array
+    {
+        $indexed = [];
+        foreach ($projects as $project) {
+            if (is_array($project)) {
+                $indexed[(string) ($project['source_id'] ?? '')] ??= $project;
+            }
+        }
+
+        return $indexed;
+    }
+
+    /**
+     * Retryable faithfulness findings for ONE tailored project (same checks as generate()).
+     */
+    protected function projectIssues(array $masterProfile, array $masterProject, array $tailoredProject, ?string $outputLanguage): array
+    {
+        return $this->collectFaithfulnessIssues(
+            $masterProfile,
+            ['tailored_cv' => ['summary' => '', 'experiences' => [], 'skills_highlighted' => [], 'projects' => [$tailoredProject]]],
+            $outputLanguage
+        );
+    }
+
+    /**
+     * One correction call for the projects that failed the checks.
+     *
+     * @param  array<string, array>  $firstById  First AI output per source_id.
+     * @param  array<string, array>  $flagged    Retryable issues per source_id.
+     * @return array{projects: array<string, array>}|array{reason: string}
+     */
+    protected function retryProjects(string $prompt, array $firstById, array $flagged, string $model, string $apiKey): array
+    {
+        $allIssues = array_merge(...array_values($flagged));
+        $correction = $this->buildCorrectionPrompt($prompt, ['projects' => array_values($firstById)], $allIssues);
+
+        $call = $this->callGemini($correction, $model, $apiKey);
+        if ($call['error'] !== null || empty($call['text'])) {
+            return ['reason' => 'api_error'];
+        }
+
+        [$decoded] = $this->parseAiJson($call['text']);
+        if ($decoded === null || !is_array($decoded['projects'] ?? null)) {
+            return ['reason' => 'invalid_json'];
+        }
+
+        return ['projects' => $this->indexProjectsBySourceId($decoded['projects'])];
+    }
+
+    /**
+     * Merge per-project QA metadata into tailored_cv_raw.meta (keyed by source_id).
+     *
+     * @param  array<string, array<string, array>>  $sections  e.g. ['retry' => [source_id => [...]]]
+     */
+    protected function recordProjectsMeta(GeneratedCv $generatedCv, array $sections): void
+    {
+        $raw = $generatedCv->tailored_cv_raw ?? [];
+        $meta = $raw['meta'] ?? [];
+
+        if (!empty($sections['retry'])) {
+            $meta['projects_faithfulness_retry'] = array_replace($meta['projects_faithfulness_retry'] ?? [], $sections['retry']);
+        }
+
+        $raw['meta'] = $meta;
+        $generatedCv->tailored_cv_raw = $raw;
+        $generatedCv->save();
     }
 
     /**
