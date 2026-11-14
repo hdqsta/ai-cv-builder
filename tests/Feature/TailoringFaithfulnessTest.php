@@ -300,4 +300,90 @@ class TailoringFaithfulnessTest extends TestCase
 
         $this->assertStringContainsString("'250%'", implode(' | ', $this->invokeEngine('checkFaithfulness', $this->masterProfile(), $out, 'en')));
     }
+
+    // ---- Follow-up: extended verb list ------------------------------------
+
+    public function test_extended_sensitive_verbs_are_flagged_when_absent_from_source(): void
+    {
+        $cases = [
+            'ensured' => 'Ensured the unit tests cover the parsing logic.',
+            'ensuring' => 'Implemented unit tests, ensuring the parsing logic works.',
+            'improved' => 'Improved unit tests for the parsing logic.',
+            'enhanced' => 'Enhanced unit tests for the parsing logic.',
+            'streamlined' => 'Streamlined unit tests for the parsing logic.',
+            'increased' => 'Increased unit tests for the parsing logic.',
+            'accelerated' => 'Accelerated unit tests for the parsing logic.',
+            'spearheaded' => 'Spearheaded unit tests for the parsing logic.',
+            'delivered' => 'Delivered unit tests for the parsing logic.',
+            'memastikan' => 'Memastikan unit test untuk logika parsing berjalan.',
+        ];
+
+        foreach ($cases as $verb => $bullet) {
+            $out = $this->cvOutput('Informatics graduate.', $bullet);
+            $warnings = implode(' | ', $this->invokeEngine('checkFaithfulness', $this->masterProfile(), $out, 'en'));
+
+            $this->assertStringContainsString('Verb drift', $warnings, "'{$verb}' should be flagged");
+            $this->assertStringContainsString('"' . $verb . '"', $warnings);
+        }
+    }
+
+    public function test_extended_verbs_respect_word_kinship_with_the_source(): void
+    {
+        // Source (Indonesian) already carries the related concept, so the English verb is supported.
+        $this->project->bulletPoints()->whereKey($this->projBulletId)->update([
+            'content' => 'Menjamin dan meningkatkan kecepatan pengujian, lalu menyerahkan hasilnya ke tim.',
+        ]);
+
+        $out = $this->cvOutput('Informatics graduate.', 'Ensured and improved testing speed, then delivered results to the team.');
+        $warnings = implode(' | ', $this->invokeEngine('checkFaithfulness', $this->masterProfile(), $out, 'en'));
+
+        $this->assertStringNotContainsString('Verb drift', $warnings);
+    }
+
+    // ---- Follow-up: small numbers with unit words -------------------------
+
+    public function test_small_number_with_unit_word_is_flagged_when_not_in_source(): void
+    {
+        $out = $this->cvOutput(
+            'Informatics graduate.',
+            'Implemented unit tests for the parsing logic.',
+            null,
+            'Memverifikasi dokumen BAST dengan 4 levels of access.'
+        );
+
+        $warnings = implode(' | ', $this->invokeEngine('checkFaithfulness', $this->masterProfile(), $out, 'en'));
+
+        $this->assertStringContainsString("'4'", $warnings);
+        $this->assertStringContainsString('tidak ada di source bullet', $warnings);
+        $this->assertStringContainsString('bullet #' . $this->expBulletId, $warnings);
+
+        foreach (['5 user', '7 tahap', '3 modules', '2 roles', '6 dokumen', '9 projects'] as $phrase) {
+            $o = $this->cvOutput('Informatics graduate.', "Implemented {$phrase} for the parsing logic.");
+            $this->assertStringContainsString(
+                '\'' . explode(' ', $phrase)[0] . '\'',
+                implode(' | ', $this->invokeEngine('checkFaithfulness', $this->masterProfile(), $o, 'en')),
+                "'{$phrase}' should be flagged"
+            );
+        }
+    }
+
+    public function test_small_number_is_clean_when_present_in_source_or_without_unit_or_a_year_or_date(): void
+    {
+        // Present in its own source bullet.
+        $this->experience->bulletPoints()->whereKey($this->expBulletId)->update([
+            'content' => 'Memverifikasi dokumen BAST dengan 4 level akses.',
+        ]);
+        $inSource = $this->cvOutput('Informatics graduate.', 'Implemented unit tests for the parsing logic.', null, 'Verified BAST documents across 4 levels of access.');
+        $this->assertStringNotContainsString("'4'", implode(' | ', $this->invokeEngine('checkFaithfulness', $this->masterProfile(), $inSource, 'en')));
+
+        // Small number without a unit word keeps being ignored (as before).
+        $noUnit = $this->cvOutput('Informatics graduate.', 'Implemented 3 parsing tests.');
+        $this->assertStringNotContainsString("'3'", implode(' | ', $this->invokeEngine('checkFaithfulness', $this->masterProfile(), $noUnit, 'en')));
+
+        // Years and date parts are ignored even next to a unit word.
+        $dates = $this->cvOutput('Informatics graduate.', 'Delivered the 2025 project and a 2025-01-01 project.');
+        $warnings = implode(' | ', $this->invokeEngine('checkFaithfulness', $this->masterProfile(), $dates, 'en'));
+        $this->assertStringNotContainsString("'2025'", $warnings);
+        $this->assertStringNotContainsString("'01'", $warnings);
+    }
 }

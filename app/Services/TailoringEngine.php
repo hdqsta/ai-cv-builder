@@ -1099,8 +1099,10 @@ PROMPT;
                 $add('verb_drift', "Verb drift: kata kerja/aktivitas \"{$verb}\" muncul di bullet hasil tetapi tidak ada di source bullet ({$loc}). Pastikan Anda memang melakukannya, atau kembalikan ke kata kerja asli.", $loc, $verb);
             }
 
-            foreach ($this->numberDrift($field['text'], $sourceText, $masterText, $trivialNumbers) as $num) {
-                $add('number_drift', "Angka/kualifikasi '{$num}' muncul di bullet ini ({$loc}) tetapi berasal dari bullet lain di Master Profile — konteksnya bisa berbeda dari aslinya.", $loc, $num);
+            foreach ($this->numberDrift($field['text'], $sourceText, $masterText, $trivialNumbers) as $num => $elsewhere) {
+                $add('number_drift', $elsewhere
+                    ? "Angka/kualifikasi '{$num}' muncul di bullet ini ({$loc}) tetapi berasal dari bullet lain di Master Profile — konteksnya bisa berbeda dari aslinya."
+                    : "Angka/kualifikasi '{$num}' muncul di bullet ini ({$loc}) tetapi tidak ada di source bullet-nya — pastikan data ini riil.", $loc, (string) $num);
             }
         }
 
@@ -1184,6 +1186,38 @@ PROMPT;
                 '/\b(reduced|reducing|mengurangi|dikurangi|menurunkan|memangkas)\b/iu',
                 '/\b(reduc\w*|kurang\w*|mengurangi|turun\w*|menurunkan|pangkas\w*|memangkas|pengurangan)\b/iu',
             ],
+            'ensured' => [
+                '/\b(ensured|ensuring|memastikan|dipastikan)\b/iu',
+                '/\b(ensur\w*|pastikan|memastikan|dipastikan|menjamin|jamin\w*)\b/iu',
+            ],
+            'improved' => [
+                '/\b(improved|improving|meningkatkan|ditingkatkan|memperbaiki)\b/iu',
+                '/\b(improv\w*|tingkat\w*|meningkat\w*|perbaik\w*|memperbaiki)\b/iu',
+            ],
+            'enhanced' => [
+                '/\b(enhanced|enhancing|memperkuat|menyempurnakan)\b/iu',
+                '/\b(enhanc\w*|kuat\w*|sempurna\w*|menyempurnakan|meningkat\w*)\b/iu',
+            ],
+            'streamlined' => [
+                '/\b(streamlined|streamlining|menyederhanakan|merampingkan)\b/iu',
+                '/\b(streamlin\w*|sederhana\w*|ramping|merampingkan|efisien\w*)\b/iu',
+            ],
+            'increased' => [
+                '/\b(increased|increasing|menaikkan|menambah)\b/iu',
+                '/\b(increas\w*|naik\w*|menaikkan|tambah\w*|menambah|meningkat\w*)\b/iu',
+            ],
+            'accelerated' => [
+                '/\b(accelerated|accelerating|mempercepat|dipercepat)\b/iu',
+                '/\b(acceler\w*|cepat\w*|mempercepat|percepat\w*)\b/iu',
+            ],
+            'spearheaded' => [
+                '/\b(spearheaded|spearheading|memprakarsai|menginisiasi)\b/iu',
+                '/\b(spearhead\w*|prakarsa|memprakarsai|inisiatif|inisiasi|menginisiasi|pimpin\w*|memimpin|lead\w*|led)\b/iu',
+            ],
+            'delivered' => [
+                '/\b(delivered|delivering|menyerahkan|menyampaikan)\b/iu',
+                '/\b(deliver\w*|serah\w*|menyerahkan|sampaikan|menyampaikan|hasil|menghasilkan)\b/iu',
+            ],
         ];
     }
 
@@ -1205,26 +1239,47 @@ PROMPT;
     }
 
     /**
-     * Numbers in the output bullet that are not in its own source bullet but exist elsewhere in the profile.
+     * Numbers in the output bullet that are not in its own source bullet.
+     * - Regular numbers are only reported when they exist elsewhere in the profile (fully invented
+     *   numbers are reported by the ungrounded-number check).
+     * - Small/trivial numbers (1-12 etc.) are still checked when followed by a unit word
+     *   (level, role, user, dokumen, module, ...), e.g. "4 levels of access".
+     * - Years and date parts are always ignored.
      * A trailing % must also be present (as % / persen) next to that number in the source.
      *
-     * @return array<int, string>
+     * @return array<string, bool> token => true when the number exists elsewhere in the Master Profile.
      */
     protected function numberDrift(string $output, string $source, string $masterText, array $trivialNumbers): array
     {
-        preg_match_all('/(?<![\w.,])\d+(?:[.,]\d+)?%?/u', $output, $matches);
+        $years = ['2023', '2024', '2025', '2026'];
+        $unit = '(?:levels?|tingkat|roles?|peran|users?|pengguna|tahap|dokumen|documents?|modul|modules?|proyek|projects?)';
+
+        preg_match_all(
+            '/(?<![\w.,\/-])(\d+(?:[.,]\d+)?%?)(?![\/-]\d)(\s+' . $unit . '\b)?/iu',
+            $output,
+            $matches,
+            PREG_SET_ORDER
+        );
 
         $drift = [];
-        foreach (array_unique($matches[0] ?? []) as $token) {
+        foreach ($matches as $match) {
+            $token = $match[1];
+            $hasUnit = !empty($match[2]);
             $digits = rtrim($token, '%');
             $isPercent = str_ends_with($token, '%');
 
-            if (in_array($digits, $trivialNumbers, true)) {
+            if (in_array($digits, $years, true) || isset($drift[$token])) {
                 continue;
             }
 
-            // Fully invented numbers are reported by the ungrounded-number check instead.
-            if (!str_contains($masterText, mb_strtolower($digits))) {
+            $inMaster = str_contains($masterText, mb_strtolower($digits));
+
+            if (in_array($digits, $trivialNumbers, true) && !$hasUnit) {
+                continue;
+            }
+
+            // Fully invented regular numbers are reported by the ungrounded-number check instead.
+            if (!$inMaster && !$hasUnit) {
                 continue;
             }
 
@@ -1232,7 +1287,7 @@ PROMPT;
             $suffix = $isPercent ? '\s?(?:%|persen|percent)' : '';
 
             if (!preg_match('/' . $numberPattern . $suffix . '/iu', $source)) {
-                $drift[] = $token;
+                $drift[$token] = $inMaster;
             }
         }
 
