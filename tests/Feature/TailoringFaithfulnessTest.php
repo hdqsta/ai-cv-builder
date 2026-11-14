@@ -542,4 +542,64 @@ class TailoringFaithfulnessTest extends TestCase
             $this->assertSame($meta['skor_before'], $meta['skor_after']);
         }
     }
+
+    // ---- Summary filler + skill claims ------------------------------------
+
+    public function test_summary_filler_phrases_are_flagged_in_summary_only(): void
+    {
+        $out = $this->cvOutput(
+            'Informatics graduate with extensive experience, demonstrated ability and a strong background, well-versed in cross-functional technical translation.',
+            'Coordinated cross-functional unit tests for the parsing logic.'
+        );
+
+        $issues = $this->invokeEngine('collectFaithfulnessIssues', $this->masterProfile(), $out, 'en');
+        $summaryGeneric = array_values(array_filter($issues, fn ($i) => $i['type'] === 'generic' && $i['location'] === 'summary'));
+
+        $this->assertEqualsCanonicalizing(
+            ['extensive experience', 'demonstrated ability', 'strong background', 'well-versed', 'cross-functional', 'technical translation'],
+            array_column($summaryGeneric, 'phrase')
+        );
+
+        // The same words inside a project bullet are not summary filler.
+        $bulletGeneric = array_filter($issues, fn ($i) => $i['type'] === 'generic' && str_starts_with($i['location'], 'projects['));
+        $this->assertSame([], array_values($bulletGeneric));
+    }
+
+    public function test_skill_claims_in_summary_must_exist_in_skills_or_tech_stack(): void
+    {
+        \App\Models\Skill::create(['name' => 'Git', 'category' => 'Tools']);
+
+        $out = $this->cvOutput(
+            'Proficient in Laravel, Git and Kubernetes for building web apps. Skilled in technical writing. Experienced in MySQL.',
+            'Implemented unit tests for the parsing logic.'
+        );
+
+        $issues = $this->invokeEngine('collectFaithfulnessIssues', $this->masterProfile(), $out, 'en');
+        $claims = array_values(array_filter($issues, fn ($i) => $i['type'] === 'overclaim' && $i['location'] === 'summary'));
+
+        $this->assertEqualsCanonicalizing(['Kubernetes', 'technical writing'], array_column($claims, 'phrase'));
+        $this->assertNotEmpty($this->invokeEngine('retryableIssues', $claims));
+    }
+
+    public function test_unsupported_skill_claim_triggers_the_retry(): void
+    {
+        $bad = $this->cvOutput('Informatics graduate proficient in Laravel and Docker.', 'Implemented unit tests for the parsing logic.');
+        $good = $this->cvOutput('Informatics graduate proficient in Laravel and MySQL.', 'Implemented unit tests for the parsing logic.');
+
+        Http::fake([
+            'generativelanguage.googleapis.com/*' => Http::sequence()
+                ->push($this->geminiReply($bad))
+                ->push($this->geminiReply($good)),
+        ]);
+
+        $cv = $this->newSession();
+        app(TailoringEngine::class)->generate($cv);
+        $raw = $cv->refresh()->tailored_cv_raw;
+
+        Http::assertSentCount(2);
+        $correction = Http::recorded()[1][0]->data()['contents'][0]['parts'][0]['text'];
+        $this->assertStringContainsString('[summary] "Docker"', $correction);
+        $this->assertTrue($raw['meta']['faithfulness_retry']['applied']);
+        $this->assertSame('Informatics graduate proficient in Laravel and MySQL.', $raw['tailored_cv']['summary']);
+    }
 }

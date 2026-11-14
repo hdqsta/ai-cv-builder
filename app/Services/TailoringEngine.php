@@ -1578,6 +1578,85 @@ PROMPT;
     }
 
     /**
+     * Filler phrases checked in the summary only (lowercase) => warning message.
+     * Kept separate from genericPhrases(): the deterministic sanitizer does not rewrite these,
+     * they are fixed by the correction retry or left as a visible warning.
+     *
+     * @return array<string, string>
+     */
+    protected function summaryFillerPhrases(): array
+    {
+        return [
+            'extensive experience' => 'Frasa "extensive experience" di summary tidak didukung durasi/riwayat di Master Profile; sebutkan pengalaman konkret.',
+            'demonstrated ability' => 'Frasa "demonstrated ability" adalah filler; ganti dengan bukti konkret.',
+            'cross-functional' => 'Frasa "cross-functional" di summary tidak spesifik; sebutkan tim/kolaborasi nyata atau hapus.',
+            'well-versed' => 'Klaim "well-versed" tanpa bukti sebaiknya diganti keahlian yang tercatat.',
+            'strong background' => 'Frasa "strong background" adalah filler; sebutkan pendidikan/proyek konkret.',
+            'technical translation' => 'Frasa "technical translation" tidak tercatat di Master Profile; hapus kecuali Anda memang punya pengalaman menerjemahkan dokumen teknis.',
+        ];
+    }
+
+    /**
+     * Skill terms claimed after "proficient in / skilled in / expert in / expertise in / experienced in"
+     * that do not exist in master skills or any project tech_stack.
+     *
+     * @return array<int, array{0: string, 1: string}> [claim phrase, unsupported term]
+     */
+    protected function unsupportedSummarySkillClaims(array $masterProfile, string $summary): array
+    {
+        $known = [];
+        $push = function (string $value) use (&$known) {
+            foreach (array_merge([$value], preg_split('/[\/,()]+/u', $value) ?: []) as $part) {
+                $part = mb_strtolower(trim($part));
+                if (mb_strlen($part) >= 2) {
+                    $known[] = $part;
+                }
+            }
+        };
+        foreach ($masterProfile['skills'] ?? [] as $skill) {
+            $push((string) ($skill['name'] ?? ''));
+        }
+        foreach ($masterProfile['projects'] ?? [] as $project) {
+            foreach ($project['tech_stack'] ?? [] as $tech) {
+                $push((string) $tech);
+            }
+        }
+        $known = array_values(array_unique($known));
+
+        preg_match_all('/\b(proficient in|skilled in|expert in|expertise in|experienced in)\s+([^.;:!?]+)/iu', $summary, $matches, PREG_SET_ORDER);
+
+        $unsupported = [];
+        foreach ($matches as $match) {
+            $claim = mb_strtolower($match[1]);
+            // Cut the list where the sentence moves on ("... for building", "... with a focus on").
+            $list = preg_split('/\s+(?:for|to|with|using|including|such as|by|in order|which|that|who)\b/iu', $match[2])[0];
+
+            foreach (preg_split('/\s*(?:,|&|\band\b|\bor\b)\s*/iu', $list) ?: [] as $term) {
+                $term = trim(preg_replace('/^(?:the|a|an|both)\s+/iu', '', trim($term)));
+                if ($term === '') {
+                    continue;
+                }
+
+                $lower = mb_strtolower($term);
+                $supported = false;
+                foreach ($known as $k) {
+                    $boundary = '/(?<![\p{L}\p{N}])' . preg_quote($k, '/') . '(?![\p{L}\p{N}])/u';
+                    if ($lower === $k || preg_match($boundary, $lower) || (mb_strlen($lower) >= 3 && str_contains($k, $lower))) {
+                        $supported = true;
+                        break;
+                    }
+                }
+
+                if (!$supported) {
+                    $unsupported[] = [$claim, $term];
+                }
+            }
+        }
+
+        return $unsupported;
+    }
+
+    /**
      * Structured faithfulness findings: ['type', 'message', 'location', 'phrase'].
      */
     protected function collectFaithfulnessIssues(array $masterProfile, array $decoded, ?string $outputLanguage = null): array
@@ -1657,6 +1736,20 @@ PROMPT;
         ];
 
         $trivialNumbers = ['2023', '2024', '2025', '2026', '1', '2', '3', '8', '11', '12'];
+
+        // Summary-only: extra filler phrases + every skill claimed after "proficient in" & co.
+        $summaryText = (string) ($tailored['summary'] ?? '');
+        if ($summaryText !== '') {
+            $summaryLower = mb_strtolower($summaryText);
+            foreach ($this->summaryFillerPhrases() as $phrase => $message) {
+                if (str_contains($summaryLower, $phrase)) {
+                    $add('generic', $message, 'summary', $phrase);
+                }
+            }
+            foreach ($this->unsupportedSummarySkillClaims($masterProfile, $summaryText) as [$claim, $term]) {
+                $add('overclaim', "Klaim \"{$claim} {$term}\" di summary: '{$term}' tidak ada di skills / tech_stack Master Profile. Hapus atau ganti dengan keahlian yang tercatat.", 'summary', $term);
+            }
+        }
 
         foreach ($fields as $field) {
             $lower = mb_strtolower($field['text']);
