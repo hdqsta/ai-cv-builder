@@ -20,6 +20,9 @@
         'Perkuat kata kunci ATS utama dari JD pada ringkasan',
         'Ringkas menjadi maksimal 2 bullet per pengalaman kerja',
         'Soroti kontribusi teknis proyek secara lebih terukur',
+        'Fokus dokumentasi teknis (API, UML, PRD)',
+        'Fokus web development (Laravel, REST API, Git)',
+        'Hanya fakta dari profil, tanpa frasa generik atau klaim baru',
     ];
 @endphp
 
