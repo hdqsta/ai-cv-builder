@@ -1062,23 +1062,15 @@ PROMPT;
                 continue;
             }
 
-            $clean = $sentence;
-            foreach ($found as $phrase) {
-                $clean = preg_replace(
-                    '/(?:\b(?:an?|the)\s+)?' . preg_quote($phrase, '/') . '(?:\s+(?:to|in|of|with|for|about))?[\s,]*/iu',
-                    '',
-                    $clean
-                );
-            }
-            $clean = trim(preg_replace('/\s{2,}/u', ' ', (string) $clean), " \t,;");
-            $clean = mb_strtoupper(mb_substr($clean, 0, 1)) . mb_substr($clean, 1);
+            // Descriptive rewrite ("Proven ability to build X" => "Built X") or null when it would read unnaturally.
+            $clean = $this->cleanGenericSentence($sentence);
 
-            if (mb_strlen($clean) < 6 || !$hasFact($clean)) {
+            if ($clean === null || mb_strlen($clean) < 6 || !$hasFact($clean)) {
                 $changes[] = ['location' => 'summary', 'action' => 'removed_sentence', 'phrase' => implode(', ', $found), 'before' => $sentence];
                 continue;
             }
 
-            if (!preg_match('/[.!?]$/u', $clean)) {
+            if (preg_match('/[.!?]$/u', $sentence) && !preg_match('/[.!?]$/u', $clean)) {
                 $clean .= '.';
             }
 
@@ -1091,6 +1083,82 @@ PROMPT;
         }
 
         return ['decoded' => $decoded, 'changes' => $changes];
+    }
+
+    /**
+     * Past tense for the few verbs we can convert safely ("Proven ability to build X" => "Built X").
+     * Unknown verbs return null so the caller drops the sentence instead of guessing.
+     */
+    protected function pastTense(string $verb): ?string
+    {
+        $map = [
+            'build' => 'built', 'develop' => 'developed', 'implement' => 'implemented', 'integrate' => 'integrated',
+            'create' => 'created', 'deploy' => 'deployed', 'test' => 'tested', 'maintain' => 'maintained',
+            'write' => 'wrote', 'analyze' => 'analyzed', 'analyse' => 'analysed', 'automate' => 'automated',
+            'deliver' => 'delivered', 'ship' => 'shipped', 'verify' => 'verified', 'reconcile' => 'reconciled',
+            'validate' => 'validated', 'configure' => 'configured', 'migrate' => 'migrated', 'debug' => 'debugged',
+            'monitor' => 'monitored', 'process' => 'processed', 'prepare' => 'prepared', 'coordinate' => 'coordinated',
+        ];
+
+        return $map[mb_strtolower($verb)] ?? null;
+    }
+
+    /**
+     * Remove generic filler from ONE sentence/bullet without producing imperative fragments.
+     * - Only "proven ability/track record to <verb>" at the very start is rewritten to past tense.
+     * - Any other phrase followed by a connector (to/in/of/with/for/about) would leave a fragment => null.
+     * - Plain modifiers ("passionate", "cutting-edge") are simply removed.
+     *
+     * @return string|null Cleaned text, the original when nothing generic is present, or null when no natural result exists.
+     */
+    protected function cleanGenericSentence(string $sentence): ?string
+    {
+        $clean = trim($sentence);
+        $lower = mb_strtolower($clean);
+        $found = array_values(array_filter(
+            array_keys($this->genericPhrases()),
+            fn (string $phrase) => str_contains($lower, $phrase)
+        ));
+
+        if ($found === []) {
+            return $clean;
+        }
+
+        $convertible = ['proven ability', 'proven track record'];
+
+        foreach ($found as $phrase) {
+            $pattern = '/(?:\b(?:an?|the)\s+)?' . preg_quote($phrase, '/') . '(?:\s+(to|in|of|with|for|about)\b)?[\s,]*/iu';
+            if (!preg_match($pattern, $clean, $m, PREG_OFFSET_CAPTURE)) {
+                continue;
+            }
+
+            $start = $m[0][1];
+            $before = substr($clean, 0, $start);
+            $after = substr($clean, $start + strlen($m[0][0]));
+            $connector = mb_strtolower($m[1][0] ?? '');
+
+            if ($connector !== '') {
+                if ($connector !== 'to' || trim($before) !== '' || !in_array($phrase, $convertible, true)) {
+                    return null;
+                }
+                if (!preg_match('/^([A-Za-z]+)\b\s*(.*)$/su', $after, $w)) {
+                    return null;
+                }
+                $past = $this->pastTense($w[1]);
+                if ($past === null) {
+                    return null;
+                }
+                $clean = $past . ($w[2] !== '' ? ' ' . $w[2] : '');
+            } else {
+                $clean = rtrim($before) . ' ' . $after;
+            }
+
+            $clean = trim((string) preg_replace('/\s{2,}/u', ' ', $clean), " 	,;");
+        }
+
+        $clean = mb_strtoupper(mb_substr($clean, 0, 1)) . mb_substr($clean, 1);
+
+        return count(preg_split('/\s+/u', $clean, -1, PREG_SPLIT_NO_EMPTY)) >= 3 ? $clean : null;
     }
 
     /**

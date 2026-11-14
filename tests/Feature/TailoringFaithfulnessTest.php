@@ -436,13 +436,42 @@ class TailoringFaithfulnessTest extends TestCase
         app(TailoringEngine::class)->generate($cv);
         $raw = $cv->refresh()->tailored_cv_raw;
 
-        // Sentence 1 has a fact (Laravel): only the phrase goes. Sentence 2 has no fact: dropped.
-        $this->assertSame('Build Laravel applications.', $raw['tailored_cv']['summary']);
+        // Sentence 1 has a fact (Laravel): rewritten descriptively (past tense), never as an imperative. Sentence 2 has no fact: dropped.
+        $this->assertSame('Built Laravel applications.', $raw['tailored_cv']['summary']);
         $this->assertSame([], $raw['warnings']);
 
         $this->assertSame(['removed_phrase', 'removed_sentence'], array_column($raw['meta']['sanitized'], 'action'));
         $this->assertSame('proven ability', $raw['meta']['sanitized'][0]['phrase']);
-        $this->assertSame('Build Laravel applications.', $raw['meta']['sanitized'][0]['after']);
+        $this->assertSame('Built Laravel applications.', $raw['meta']['sanitized'][0]['after']);
+    }
+
+    public function test_sanitizer_never_produces_imperative_or_fragment_sentences(): void
+    {
+        $cases = [
+            // convertible: past tense, not "Build ..."
+            'Proven ability to build Laravel dashboards.' => 'Built Laravel dashboards.',
+            // unknown verb / fragment-producing connectors: the sentence is dropped, never guessed
+            'Proven ability to frobnicate Laravel pipelines.' => null,
+            'Proven track record in Laravel development.' => null,
+            'Highly motivated to learn Laravel.' => null,
+            // modifier only: phrase removed, sentence stays natural
+            'Passionate developer who built Laravel applications.' => 'Developer who built Laravel applications.',
+        ];
+
+        foreach ($cases as $input => $expected) {
+            $result = $this->invokeEngine('cleanGenericSentence', $input);
+            $this->assertSame($expected, $result, $input);
+            if ($result !== null) {
+                $this->assertDoesNotMatchRegularExpression('/^(Build|Develop|Create|Write|Implement)\b/', $result);
+            }
+        }
+
+        // End to end through the summary sanitizer: sentence without a safe rewrite disappears.
+        $summary = 'Proven track record in Laravel development. Informatics graduate who built Laravel applications.';
+        $sanitized = $this->invokeEngine('sanitizeGenericSummary', $this->masterProfile(), ['tailored_cv' => ['summary' => $summary]]);
+
+        $this->assertSame('Informatics graduate who built Laravel applications.', $sanitized['decoded']['tailored_cv']['summary']);
+        $this->assertSame('removed_sentence', $sanitized['changes'][0]['action']);
     }
 
     public function test_sanitizer_leaves_clean_summaries_untouched(): void
