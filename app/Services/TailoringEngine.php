@@ -159,15 +159,19 @@ class TailoringEngine
      * existing ones, so added projects follow the CV output language and target JD
      * instead of being pasted verbatim from the Master Profile.
      *
+     * Never fails silently: a project the AI could not tailor is returned with its Master Profile
+     * text (so nothing is lost) AND listed in `failed`, recorded in meta.projects_untranslated and
+     * surfaced as a visible warning on the review page.
+     *
      * @param  array<int, array<string, mixed>>  $masterProjects  Master profile project payloads.
-     * @return array<int, array<string, mixed>>  Tailored entries; empty array when the AI call fails.
+     * @return array{projects: array<int, array<string, mixed>>, failed: array<string, array{name: string, reason: string}>}
      */
     public function tailorProjects(GeneratedCv $generatedCv, array $masterProjects): array
     {
         $masterProjects = array_values(array_filter($masterProjects));
 
         if ($masterProjects === []) {
-            return [];
+            return ['projects' => [], 'failed' => []];
         }
 
         $outputLanguage = $generatedCv->output_language ?? 'id';
@@ -178,7 +182,7 @@ class TailoringEngine
             $generatedCv->is_mock = true;
             $generatedCv->save();
 
-            return $this->mockTailoredProjects($masterProjects, $outputLanguage);
+            return ['projects' => $this->mockTailoredProjects($masterProjects, $outputLanguage), 'failed' => []];
         }
 
         $model = $generatedCv->ai_model
@@ -190,12 +194,12 @@ class TailoringEngine
 
         $call = $this->callGemini($prompt, $model, (string) $apiKey);
         if ($call['error'] !== null || empty($call['text'])) {
-            return [];
+            return $this->failAllProjects($generatedCv, $masterProjects, 'api_error');
         }
 
         [$decoded] = $this->parseAiJson($call['text']);
         if ($decoded === null || !is_array($decoded['projects'] ?? null)) {
-            return [];
+            return $this->failAllProjects($generatedCv, $masterProjects, 'invalid_json');
         }
 
         $masterById = [];
@@ -259,9 +263,126 @@ class TailoringEngine
             }
         }
 
-        $this->recordProjectsMeta($generatedCv, ['retry' => $meta]);
+        $normalized = [];
+        foreach ($this->normalizeTailoredProjects($masterProjects, array_values($chosen)) as $project) {
+            $normalized[(string) $project['source_id']] = $project;
+        }
 
-        return $this->normalizeTailoredProjects($masterProjects, array_values($chosen));
+        $projects = [];
+        $failed = [];
+        $sanitized = [];
+
+        foreach ($masterProjects as $master) {
+            $id = (string) ($master['id'] ?? '');
+
+            if (!isset($normalized[$id])) {
+                // Missing from the AI output or no usable bullet: keep source text, but say so.
+                $failed[$id] = [
+                    'name' => (string) ($master['name'] ?? ''),
+                    'reason' => isset($firstById[$id]) ? 'no_valid_bullets' : 'missing_in_output',
+                ];
+                $projects[] = $this->verbatimProject($master);
+                continue;
+            }
+
+            [$project, $log] = $this->sanitizeProjectBullets($master, $normalized[$id]);
+            $projects[] = $project;
+            array_push($sanitized, ...$log);
+        }
+
+        $this->recordProjectsMeta($generatedCv, [
+            'retry' => $meta,
+            'failed' => $failed,
+            'sanitized' => $sanitized,
+            'project_ids' => array_keys($masterById),
+        ]);
+
+        return ['projects' => $projects, 'failed' => $failed];
+    }
+
+    /**
+     * AI call failed for the whole batch: return source text for every project, flagged as untranslated.
+     */
+    protected function failAllProjects(GeneratedCv $generatedCv, array $masterProjects, string $reason): array
+    {
+        $failed = [];
+        $meta = [];
+        foreach ($masterProjects as $master) {
+            $id = (string) ($master['id'] ?? '');
+            $failed[$id] = ['name' => (string) ($master['name'] ?? ''), 'reason' => $reason];
+            $meta[$id] = ['attempted' => false, 'applied' => false, 'reason' => $reason, 'skor_before' => null, 'skor_after' => null];
+        }
+
+        $this->recordProjectsMeta($generatedCv, [
+            'retry' => $meta,
+            'failed' => $failed,
+            'sanitized' => [],
+            'project_ids' => array_keys($failed),
+        ]);
+
+        return [
+            'projects' => array_map(fn (array $master) => $this->verbatimProject($master), $masterProjects),
+            'failed' => $failed,
+        ];
+    }
+
+    /**
+     * Master Profile project in the tailored shape, untouched (last-resort fallback).
+     */
+    protected function verbatimProject(array $master): array
+    {
+        return [
+            'source_id' => (string) ($master['id'] ?? ''),
+            'name' => (string) ($master['name'] ?? ''),
+            'tech_stack' => array_values(array_map('strval', (array) ($master['tech_stack'] ?? []))),
+            'bullet_points' => $this->verbatimProjectBullets($master),
+        ];
+    }
+
+    /**
+     * Remove generic filler from project bullets. A bullet whose cleaned form would read unnaturally
+     * (fragment / imperative) falls back to its source bullet text instead of being guessed.
+     *
+     * @return array{0: array, 1: array<int, array<string, string>>}
+     */
+    protected function sanitizeProjectBullets(array $master, array $project): array
+    {
+        $sources = [];
+        foreach ($master['bullet_points'] ?? [] as $bullet) {
+            $sources[(string) ($bullet['id'] ?? '')] = (string) ($bullet['content'] ?? '');
+        }
+
+        $log = [];
+        foreach ($project['bullet_points'] as $i => $bullet) {
+            $content = (string) $bullet['content'];
+            $lower = mb_strtolower($content);
+            $found = array_values(array_filter(
+                array_keys($this->genericPhrases()),
+                fn (string $phrase) => str_contains($lower, $phrase)
+            ));
+
+            if ($found === []) {
+                continue;
+            }
+
+            $cleaned = $this->cleanGenericSentence($content);
+            $entry = [
+                'source_id' => (string) $project['source_id'],
+                'source_bullet_id' => (string) $bullet['source_bullet_id'],
+                'phrase' => implode(', ', $found),
+                'before' => $content,
+            ];
+
+            if ($cleaned === null || mb_strlen($cleaned) < 6) {
+                $project['bullet_points'][$i]['content'] = $sources[(string) $bullet['source_bullet_id']] ?? $content;
+                $log[] = $entry + ['action' => 'bullet_fallback', 'after' => $project['bullet_points'][$i]['content']];
+            } else {
+                $project['bullet_points'][$i]['content'] = $cleaned;
+                $log[] = $entry + ['action' => 'removed_phrase', 'after' => $cleaned];
+            }
+        }
+
+        return [$project, $log];
     }
 
     /**
@@ -360,17 +481,41 @@ class TailoringEngine
     }
 
     /**
-     * Merge per-project QA metadata into tailored_cv_raw.meta (keyed by source_id).
+     * Merge per-project QA metadata into tailored_cv_raw.meta.
      *
-     * @param  array<string, array<string, array>>  $sections  e.g. ['retry' => [source_id => [...]]]
+     * @param  array{retry?: array, failed?: array, sanitized?: array, project_ids?: array}  $sections
      */
     protected function recordProjectsMeta(GeneratedCv $generatedCv, array $sections): void
     {
         $raw = $generatedCv->tailored_cv_raw ?? [];
         $meta = $raw['meta'] ?? [];
+        $ids = array_map('strval', $sections['project_ids'] ?? []);
 
         if (!empty($sections['retry'])) {
             $meta['projects_faithfulness_retry'] = array_replace($meta['projects_faithfulness_retry'] ?? [], $sections['retry']);
+        }
+
+        // Projects tailored in this run replace their old "untranslated" / "sanitized" records.
+        $untranslated = $meta['projects_untranslated'] ?? [];
+        foreach ($ids as $id) {
+            unset($untranslated[$id]);
+        }
+        $untranslated = array_replace($untranslated, $sections['failed'] ?? []);
+        if ($untranslated !== []) {
+            $meta['projects_untranslated'] = $untranslated;
+        } else {
+            unset($meta['projects_untranslated']);
+        }
+
+        $sanitized = array_values(array_filter(
+            $meta['projects_sanitized'] ?? [],
+            fn (array $entry) => !in_array((string) ($entry['source_id'] ?? ''), $ids, true)
+        ));
+        $sanitized = array_merge($sanitized, $sections['sanitized'] ?? []);
+        if ($sanitized !== []) {
+            $meta['projects_sanitized'] = $sanitized;
+        } else {
+            unset($meta['projects_sanitized']);
         }
 
         $raw['meta'] = $meta;
@@ -414,7 +559,13 @@ class TailoringEngine
             return false;
         }
 
-        $retailored = $this->tailorProjects($generatedCv, $masterProjects);
+        $result = $this->tailorProjects($generatedCv, $masterProjects);
+
+        // Projects the AI could not tailor keep their current wording (and get a visible warning).
+        $retailored = array_values(array_filter(
+            $result['projects'],
+            fn (array $project) => !isset($result['failed'][(string) $project['source_id']])
+        ));
 
         if ($retailored === []) {
             return false;
@@ -468,16 +619,53 @@ class TailoringEngine
         }
 
         $masterProfile = $this->formatter->toTailoringPayload()['master_profile'];
-        $raw['warnings'] = $this->checkFaithfulness(
-            $masterProfile,
-            ['tailored_cv' => $tailored],
-            $generatedCv->output_language ?? 'id'
-        );
+        $raw['warnings'] = array_values(array_unique(array_merge(
+            $this->checkFaithfulness(
+                $masterProfile,
+                ['tailored_cv' => $tailored],
+                $generatedCv->output_language ?? 'id'
+            ),
+            $this->projectsMetaWarnings($raw['meta'] ?? [], $tailored)
+        )));
 
         $generatedCv->tailored_cv_raw = $raw;
         $generatedCv->save();
 
         return $raw['warnings'];
+    }
+
+    /**
+     * Visible warnings for projects the AI could not tailor and bullets that fell back to source text.
+     * Only projects still present in the CV are reported.
+     *
+     * @return array<int, string>
+     */
+    protected function projectsMetaWarnings(array $meta, array $tailored): array
+    {
+        $present = array_map(fn ($p) => (string) ($p['source_id'] ?? ''), $tailored['projects'] ?? []);
+        $warnings = [];
+
+        foreach ($meta['projects_untranslated'] ?? [] as $id => $info) {
+            if (!in_array((string) $id, $present, true)) {
+                continue;
+            }
+
+            $name = (string) ($info['name'] ?? $id);
+            $reason = (string) ($info['reason'] ?? '');
+            $why = in_array($reason, ['api_error', 'invalid_json'], true)
+                ? 'panggilan AI gagal'
+                : "hasil AI tidak valid ({$reason})";
+
+            $warnings[] = "Proyek {$name} belum diterjemahkan karena {$why}; teks Master Profile dipertahankan apa adanya. Klik \"Tailor Ulang Key Projects\" untuk mencoba lagi.";
+        }
+
+        foreach ($meta['projects_sanitized'] ?? [] as $entry) {
+            if (($entry['action'] ?? '') === 'bullet_fallback' && in_array((string) ($entry['source_id'] ?? ''), $present, true)) {
+                $warnings[] = "Bullet proyek #{$entry['source_bullet_id']} memuat frasa generik yang tidak bisa dibersihkan otomatis; teks source dipakai (mungkin belum diterjemahkan).";
+            }
+        }
+
+        return $warnings;
     }
 
     /**
@@ -562,8 +750,9 @@ PROMPT;
                 ];
             }
 
+            // No usable bullet: skip, so tailorProjects() reports it instead of silently pasting source text.
             if ($bullets === []) {
-                $bullets = $this->verbatimProjectBullets($master);
+                continue;
             }
 
             $normalized[$sourceId] = [

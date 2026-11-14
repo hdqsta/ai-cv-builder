@@ -94,7 +94,7 @@ class TailoringProjectsTest extends TestCase
         );
 
         $cv = $this->newSession();
-        $projects = app(TailoringEngine::class)->tailorProjects($cv, $this->masterProjects());
+        $projects = app(TailoringEngine::class)->tailorProjects($cv, $this->masterProjects())['projects'];
 
         Http::assertSentCount(2);
         $correction = Http::recorded()[1][0]->data()['contents'][0]['parts'][0]['text'];
@@ -143,7 +143,7 @@ class TailoringProjectsTest extends TestCase
         );
 
         $cv = $this->newSession();
-        $projects = app(TailoringEngine::class)->tailorProjects($cv, $this->masterProjects());
+        $projects = app(TailoringEngine::class)->tailorProjects($cv, $this->masterProjects())['projects'];
 
         $meta = $cv->refresh()->tailored_cv_raw['meta']['projects_faithfulness_retry'][(string) $this->project->id];
         $this->assertFalse($meta['applied']);
@@ -189,7 +189,7 @@ class TailoringProjectsTest extends TestCase
         $this->fakeSequence($inflated, $inflated);
 
         $cv = $this->newSession();
-        $projects = app(TailoringEngine::class)->tailorProjects($cv, $this->masterProjects());
+        $projects = app(TailoringEngine::class)->tailorProjects($cv, $this->masterProjects())['projects'];
 
         Http::assertSentCount(2); // structural problems trigger the single retry
         $this->assertCount(2, $projects[0]['bullet_points']);
@@ -212,7 +212,7 @@ class TailoringProjectsTest extends TestCase
         $this->fakeSequence($dup, $good);
 
         $cv = $this->newSession();
-        $projects = app(TailoringEngine::class)->tailorProjects($cv, $this->masterProjects());
+        $projects = app(TailoringEngine::class)->tailorProjects($cv, $this->masterProjects())['projects'];
 
         Http::assertSentCount(2);
         $correction = Http::recorded()[1][0]->data()['contents'][0]['parts'][0]['text'];
@@ -224,5 +224,114 @@ class TailoringProjectsTest extends TestCase
         $this->assertSame(0, $meta['skor_after']);
         $this->assertCount(2, $projects[0]['bullet_points']);
         $this->assertSame([$this->b1, $this->b2], array_column($projects[0]['bullet_points'], 'source_bullet_id'));
+    }
+
+    // ---- Safe fallback ------------------------------------------------------
+
+    public function test_ai_failure_returns_source_text_flagged_as_failed_and_recorded_in_meta(): void
+    {
+        Http::fake(['generativelanguage.googleapis.com/*' => Http::response(['error' => 'bad request'], 400)]);
+
+        $cv = $this->newSession();
+        $result = app(TailoringEngine::class)->tailorProjects($cv, $this->masterProjects());
+
+        $id = (string) $this->project->id;
+        $this->assertSame(['name' => 'SIMONA', 'reason' => 'api_error'], $result['failed'][$id]);
+        $this->assertSame('Implemented unit tests for the parsing logic.', $result['projects'][0]['bullet_points'][0]['content']);
+
+        $meta = $cv->refresh()->tailored_cv_raw['meta'];
+        $this->assertSame('api_error', $meta['projects_untranslated'][$id]['reason']);
+        $this->assertSame('api_error', $meta['projects_faithfulness_retry'][$id]['reason']);
+        $this->assertFalse($meta['projects_faithfulness_retry'][$id]['attempted']);
+    }
+
+    public function test_finalize_with_failed_ai_shows_a_visible_review_warning_instead_of_silent_raw_text(): void
+    {
+        // 1st call (finalize) fails; 2nd call (later re-tailor) succeeds. One fake: later fakes would not override it.
+        Http::fake(['generativelanguage.googleapis.com/*' => Http::sequence()
+            ->push(['error' => 'boom'], 400)
+            ->push($this->reply([
+                $this->b1 => 'Wrote unit tests covering the parsing logic.',
+                $this->b2 => 'Built a dashboard that tracks 250 service activations.',
+            ]))]);
+
+        $cv = $this->newSession();
+
+        $response = $this->post(route('tailoring.finalize', $cv), [
+            'summary' => 'Final summary',
+            'experiences' => [],
+            'education' => [],
+            'skills_highlighted' => [],
+            'projects' => [],
+            'add_project_ids' => [$this->project->id],
+        ]);
+
+        $response->assertRedirect(route('tailoring.review', $cv));
+        $this->assertStringContainsString('SIMONA belum diterjemahkan karena panggilan AI gagal', session('success'));
+
+        $this->get(route('tailoring.review', $cv))
+            ->assertOk()
+            ->assertSee('Proyek SIMONA belum diterjemahkan karena panggilan AI gagal');
+
+        // A later successful tailoring clears the flag and the warning.
+        $this->assertTrue(app(TailoringEngine::class)->retailorSessionProjects($cv->refresh()));
+        $this->assertArrayNotHasKey('projects_untranslated', $cv->refresh()->tailored_cv_raw['meta']);
+        $this->get(route('tailoring.review', $cv))->assertDontSee('belum diterjemahkan karena');
+    }
+
+    public function test_project_missing_from_ai_output_is_reported_not_silently_dropped(): void
+    {
+        $other = Project::create(['name' => 'Prebilling', 'tech_stack' => ['PHP']]);
+        $otherBullet = (string) $other->bulletPoints()->create(['content' => 'Mengecek data prebilling.', 'order' => 1])->id;
+
+        // AI only answers for SIMONA.
+        $this->fakeSequence($this->reply([
+            $this->b1 => 'Wrote unit tests covering the parsing logic.',
+            $this->b2 => 'Built a dashboard that tracks 250 service activations.',
+        ]));
+
+        $cv = $this->newSession();
+        $result = app(TailoringEngine::class)->tailorProjects($cv, $this->masterProjects());
+
+        $this->assertSame('missing_in_output', $result['failed'][(string) $other->id]['reason']);
+        $this->assertArrayNotHasKey((string) $this->project->id, $result['failed']);
+        $this->assertCount(2, $result['projects']);
+        $this->assertSame($otherBullet, $result['projects'][1]['bullet_points'][0]['source_bullet_id']);
+    }
+
+    // ---- Bullet sanitizer ----------------------------------------------------
+
+    public function test_bullet_sanitizer_rewrites_descriptively_or_falls_back_to_source_never_imperative(): void
+    {
+        $generic = $this->reply([
+            $this->b1 => 'Proven track record in testing the parsing logic.',   // fragment => fall back to source
+            $this->b2 => 'Proven ability to build a Laravel dashboard that tracks 250 service activations.', // => "Built ..."
+        ]);
+
+        // Retry returns the same text (accepted: not worse), so the sanitizer is what fixes it.
+        $this->fakeSequence($generic, $generic);
+
+        $cv = $this->newSession();
+        $projects = app(TailoringEngine::class)->tailorProjects($cv, $this->masterProjects())['projects'];
+
+        Http::assertSentCount(2);
+        $contents = $this->contents($projects);
+
+        $this->assertSame('Implemented unit tests for the parsing logic.', $contents[0]);
+        $this->assertSame('Built a Laravel dashboard that tracks 250 service activations.', $contents[1]);
+        foreach ($contents as $content) {
+            $this->assertDoesNotMatchRegularExpression('/^(Build|Test|Develop|Create|Implement)\b/', $content);
+            $this->assertStringNotContainsString('proven', mb_strtolower($content));
+        }
+
+        $log = $cv->refresh()->tailored_cv_raw['meta']['projects_sanitized'];
+        $this->assertSame(['bullet_fallback', 'removed_phrase'], array_column($log, 'action'));
+
+        // The fallback bullet is surfaced as a visible warning too.
+        $warnings = app(TailoringEngine::class)->refreshWarnings(tap($cv, function ($cv) use ($projects) {
+            $cv->tailored_cv_final = ['tailored_cv' => ['summary' => 'S', 'experiences' => [], 'education' => [], 'skills_highlighted' => [], 'projects' => $projects]];
+            $cv->save();
+        }));
+        $this->assertStringContainsString('tidak bisa dibersihkan otomatis', implode(' | ', $warnings));
     }
 }

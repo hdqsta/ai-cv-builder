@@ -189,22 +189,6 @@ class TailoringController extends Controller
     }
 
     /**
-     * Last-resort mapping when the AI cannot tailor the projects: paste Master Profile wording as-is.
-     */
-    protected function verbatimProjects(array $masterProjects): array
-    {
-        return array_map(fn ($project) => [
-            'source_id' => (string) ($project['id'] ?? ''),
-            'name' => (string) ($project['name'] ?? ''),
-            'tech_stack' => array_values((array) ($project['tech_stack'] ?? [])),
-            'bullet_points' => array_map(fn ($bullet) => [
-                'source_bullet_id' => (string) ($bullet['id'] ?? ''),
-                'content' => (string) ($bullet['content'] ?? ''),
-            ], $project['bullet_points'] ?? []),
-        ], $masterProjects);
-    }
-
-    /**
      * Save final user edits into tailored_cv_final.
      */
     public function finalize(SaveFinalCvRequest $request, GeneratedCv $generatedCv): RedirectResponse
@@ -223,7 +207,7 @@ class TailoringController extends Controller
         //    (translated + aligned with the JD) instead of being pasted verbatim.
         $selectedIds = array_values(array_unique(array_filter(array_map('intval', (array) $request->input('add_project_ids', [])))));
         $addedProjects = [];
-        $tailoringFailed = false;
+        $failedProjects = [];
 
         if ($selectedIds !== []) {
             $existingSourceIds = array_map('strval', array_filter(array_column($projects, 'source_id')));
@@ -234,12 +218,11 @@ class TailoringController extends Controller
             ));
 
             if ($projectsToAdd !== []) {
-                $addedProjects = $this->tailoringEngine->tailorProjects($generatedCv, $projectsToAdd);
-
-                if ($addedProjects === []) {
-                    $tailoringFailed = true;
-                    $addedProjects = $this->verbatimProjects($projectsToAdd);
-                }
+                // Failed projects come back with their Master Profile text, flagged in `failed`
+                // (and in meta + review warnings) so they are never added silently.
+                $result = $this->tailoringEngine->tailorProjects($generatedCv, $projectsToAdd);
+                $addedProjects = $result['projects'];
+                $failedProjects = array_column($result['failed'], 'name');
             }
         }
 
@@ -257,8 +240,8 @@ class TailoringController extends Controller
 
         $message = 'Versi final CV berhasil disimpan! Anda sekarang dapat mengunduh PDF.';
 
-        if ($tailoringFailed) {
-            $message .= ' Catatan: AI gagal men-tailor proyek baru, jadi teks Master Profile dipakai apa adanya — klik "Tailor Ulang Key Projects".';
+        if ($failedProjects !== []) {
+            $message .= ' Peringatan: proyek ' . implode(', ', $failedProjects) . ' belum diterjemahkan karena panggilan AI gagal, jadi teks Master Profile dipakai apa adanya — klik "Tailor Ulang Key Projects".';
         } elseif (!empty($addedProjects)) {
             $message .= ' Proyek baru otomatis di-tailor AI sesuai bahasa output & JD.';
         }
