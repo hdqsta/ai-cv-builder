@@ -43,70 +43,16 @@ class TailoringEngine
             return;
         }
 
-        $url = "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent?key={$apiKey}";
         $outputLanguage = $generatedCv->output_language ?? 'id';
         $customInstructions = trim((string) ($generatedCv->custom_instructions ?? ''));
         $prompt = $this->buildSystemPrompt($masterProfile, $jobDescription, $outputLanguage, $customInstructions);
 
-        $maxAttempts = 3;
-        $attempt = 0;
-        $delay = 1;
-        $textResult = null;
-
-        while ($attempt < $maxAttempts) {
-            $attempt++;
-
-            // Rotasi key: tiap percobaan memakai key berikutnya (bila GEMINI_API_KEY_2/_3 diisi).
-            $geminiKeys = config('services.gemini.keys') ?: [$apiKey];
-            $activeKey = $geminiKeys[($attempt - 1) % count($geminiKeys)];
-            $url = "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent?key={$activeKey}";
-
-            try {
-                $response = Http::timeout(120)
-                    ->withHeaders([
-                        'Content-Type' => 'application/json',
-                    ])
-                    ->post($url, [
-                        'contents' => [
-                            [
-                                'parts' => [
-                                    ['text' => $prompt]
-                                ]
-                            ]
-                        ],
-                        'generationConfig' => [
-                            'responseMimeType' => 'application/json'
-                        ]
-                    ]);
-
-                if (in_array($response->status(), [429, 500, 502, 503, 504], true)) {
-                    if ($attempt >= $maxAttempts) {
-                        $this->markAsFailed($generatedCv, "Gemini sementara tidak tersedia (HTTP " . $response->status() . ") setelah {$maxAttempts} percobaan: " . $response->body());
-                        return;
-                    }
-                    sleep($delay);
-                    $delay *= 2;
-                    continue;
-                }
-
-                if ($response->failed()) {
-                    $this->markAsFailed($generatedCv, "Gemini API error: HTTP " . $response->status() . " - " . $response->body());
-                    return;
-                }
-
-                $responseData = $response->json();
-                $textResult = $responseData['candidates'][0]['content']['parts'][0]['text'] ?? '';
-                break;
-
-            } catch (Exception $e) {
-                if ($attempt >= $maxAttempts) {
-                    $this->markAsFailed($generatedCv, "Koneksi ke AI Gemini gagal atau timeout (60s): " . $e->getMessage());
-                    return;
-                }
-                sleep($delay);
-                $delay *= 2;
-            }
+        $call = $this->callGemini($prompt, $model, (string) $apiKey);
+        if ($call['error'] !== null) {
+            $this->markAsFailed($generatedCv, $call['error']);
+            return;
         }
+        $textResult = $call['text'];
 
         if (empty($textResult)) {
             $this->markAsFailed($generatedCv, "AI Gemini mengembalikan respon kosong.");
@@ -114,14 +60,9 @@ class TailoringEngine
         }
 
         // 2. Response Handling & Markdown Code Block Stripping
-        $textResult = trim($textResult);
-        if (preg_match('/^```(?:json)?\s*([\s\S]*?)\s*```$/i', $textResult, $matches)) {
-            $textResult = trim($matches[1]);
-        }
-
-        $decoded = json_decode($textResult, true);
-        if (json_last_error() !== JSON_ERROR_NONE) {
-            $this->markAsFailed($generatedCv, "Respon AI Gemini bukan JSON yang valid: " . json_last_error_msg(), [
+        [$decoded, $textResult, $jsonError] = $this->parseAiJson($textResult);
+        if ($decoded === null) {
+            $this->markAsFailed($generatedCv, "Respon AI Gemini bukan JSON yang valid: " . $jsonError, [
                 'raw_response' => substr($textResult, 0, 2000),
             ]);
             return;
@@ -137,7 +78,20 @@ class TailoringEngine
             return;
         }
 
-        // 3.5. Deterministic Faithfulness Validation (checks claims, ungrounded numbers, unlisted skills)
+        // 3.5. Deterministic Faithfulness Validation (generic filler, overclaims, verb drift, number context).
+        //      If retryable issues are found, ONE automatic correction retry is made (never a loop).
+        $retryMeta = null;
+        $retryable = $this->retryableIssues($this->collectFaithfulnessIssues($masterProfile, $decoded, $outputLanguage));
+        if ($retryable !== []) {
+            $retryMeta = ['attempted' => true, 'issues_before' => count($retryable), 'applied' => false];
+            $retried = $this->retryTailoring($prompt, $decoded, $retryable, $model, (string) $apiKey, $masterProfile, $outputLanguage);
+            if ($retried !== null && count($retried['issues']) < count($retryable)) {
+                $decoded = $retried['decoded'];
+                $retryMeta['applied'] = true;
+            }
+            $retryMeta['issues_after'] = $retryMeta['applied'] ? count($retried['issues']) : count($retryable);
+        }
+
         $warnings = $this->checkFaithfulness($masterProfile, $decoded, $outputLanguage);
         $decoded['warnings'] = $warnings;
 
@@ -154,6 +108,9 @@ class TailoringEngine
             ];
         }
         $decoded['meta']['custom_instructions'] = $customInstructions !== '' ? $customInstructions : null;
+        if ($retryMeta !== null) {
+            $decoded['meta']['faithfulness_retry'] = $retryMeta;
+        }
 
         // 4. Save successful tailored CV raw output
         $generatedCv->tailored_cv_raw = $decoded;
@@ -349,7 +306,8 @@ STRICT RULES:
 1. `source_id` and every `source_bullet_id` MUST be copied EXACTLY from the input. Never invent ids or new entities.
 2. Stay 100% faithful: do NOT invent numbers, metrics, tools, or achievements that are not present in the source project.
 3. Translate/reframe every human-readable string into the output language. A project name containing Indonesian descriptive words MUST be translated (e.g. "SIMONA (Sistem Monitoring Aging Aktivasi)" -> "SIMONA (Service Activation Aging Monitoring System)"). Brand/product names (SIMONA, Firefly III, Telegram, Laravel, MySQL, Gemini) stay as-is.
-4. NO generic filler ("proven track record", "highly motivated", "strong passion", "eager to contribute", "rapidly mastering"). Start each bullet with an action verb and keep it to one line.
+4. NO generic filler ("proven ability", "proven track record", "highly motivated", "strong passion", "eager to contribute", "rapidly mastering"). Start each bullet with an action verb and keep it to one line.
+   NO VERB DRIFT: never add a verb/activity absent from the source bullet (documented, designed, led, managed, architected, optimized, reduced, ...). Only re-order wording and pick JD keywords that match facts already in the source bullet. Keep numbers in the bullet they came from.
 5. Keep at most 4 bullets per project (drop the weakest, keep the most technical/verifiable ones).
 6. `tech_stack` may only contain technologies already listed for that project's `tech_stack` in the input.
 7. Output ONLY valid JSON, no markdown fences, no commentary.
@@ -538,7 +496,7 @@ STRICT HARD CONSTRAINTS (CRITICAL - DO NOT VIOLATE):
 9. OUTPUT FORMAT: Output ONLY valid JSON matching the target JSON schema below. DO NOT include markdown code block formatting (like ```json), commentary, or extra text.
 10. OUTPUT LANGUAGE: {$langInstruction}
 11. SUMMARY QUALITY (RECRUITER SKIM TEST — CRITICAL):
-   - The `summary` MUST open with the candidate's real education and concrete stack/evidence, e.g. "Informatics graduate (D3, GPA 3.63) with hands-on experience building end-to-end web applications using Laravel, MySQL, and REST API integration, including payment gateway webhooks and LLM integration (Gemini API). Experienced in system design and documentation (UML, ERD), with a strong focus on data validation and accuracy."
+   - The `summary` MUST open with the candidate's real education and concrete stack/evidence, e.g. "Informatics graduate (D3, GPA 3.63) with hands-on experience building end-to-end web applications using Laravel, MySQL, and REST API integration. Experienced in system design and documentation (UML, ERD), with a strong focus on data validation and accuracy."
    - STRICTLY FORBIDDEN generic filler (no evidence = no sentence): "highly motivated", "strong passion" / "passionate", "proven track record", "proven ability", "high aptitude", "rapidly mastering", "adapting to complex", "dynamic team", "hard-working", "quick learner", "fast learner", "self-motivated", "team player", "goal-getter", "dedicated professional", "detail-oriented" as a standalone claim, "excellent communication skills", "strong problem-solving skills", "cutting-edge", "seeking opportunities", "eager to contribute". Every sentence in `summary` MUST carry a verifiable fact from the Master Profile.
    - NEVER claim a technology, framework, or platform that is not present in `master_profile.skills` / `master_profile.projects`. Do NOT write "modern JavaScript frameworks", "React", "Next.js", "Vue", "Node.js", "TypeScript", "Kubernetes", "AWS", etc. unless that exact capability is listed in the Master Profile.
    - Keep `summary` to 3-4 sentences maximum.
@@ -547,8 +505,10 @@ STRICT HARD CONSTRAINTS (CRITICAL - DO NOT VIOLATE):
 12. SKILLS ORDERING:
    - Order `skills_highlighted` GROUPS and the items inside each group by relevance to the target JD — the most job-critical first (for a development role: REST API, MySQL, Git, Docker, Laravel/PHP; frontend afterwards; general administration/soft skills last or omitted).
    - Only list skills that exist in `master_profile.skills`. NEVER rename, upgrade, or add a skill just because the JD mentions it.
+   - JD KEYWORD MATCH (MANDATORY): scan the Job Description for every language, framework, database, and tool name. If a name appears in the JD AND an equivalent skill exists in `master_profile.skills` (e.g. JD says Python and `Python` is a master skill), that skill MUST be included in `skills_highlighted`, placed first in its group. The ordering example above is only a default for when the JD names no tools; it never overrides JD-named skills. Do not drop master skills the JD names just to keep the list short.
 13. BULLET BUDGET PER ROLE:
    - Projects are the candidate's strongest signal for technical roles: keep their bullets specific and technical, max 4 each.
+   - PROJECT SELECTION: for technical roles include up to 3 projects from `master_profile.projects`, ranked by overlap with the languages/tools/duties named in the Job Description (e.g. if the JD names Python, a Python project MUST be included when one exists). Do not default to only the first projects in the list. Never copy example wording from these instructions (such as webhooks or LLM integration) into the summary unless that exact capability is in the chosen projects' bullets.
    - A non-target-role experience (e.g. an internship in sales/administration): keep ONLY the 2-3 most relevant, evidence-rich bullets. NEVER pad with generic lines such as "demonstrated adaptability" or "supported cross-functional requirements".
    - Prefer grounded numbers that already exist in the Master Profile (e.g. "dozens of documents per day", "hundreds of BAA closing documents") over adjectives like "rigorous" or "precise".
 14. ONE LANGUAGE ONLY (ALL FIELDS):
@@ -556,6 +516,13 @@ STRICT HARD CONSTRAINTS (CRITICAL - DO NOT VIOLATE):
    - Translate these exactly: "Rekonsiliasi & Validasi Data" -> "Data Reconciliation & Validation"; "Database Design (ERD & Normalisasi)" -> "Database Design (ERD & Normalization)"; "Koordinasi Lintas Tim" -> "Cross-Team Coordination"; "Ketelitian & Akurasi Data" -> "Data Accuracy & Attention to Detail"; "Adaptif dalam Dynamic Project Environment" -> "Adaptability in Dynamic Project Environments"; "Sistem Monitoring Aging Aktivasi" -> "Service Activation Aging Monitoring System"; "D3 Manajemen Informatika" -> "D3 Informatics Management"; "IPK" -> "GPA".
    - Keep proper nouns unchanged (SIMONA, PT PLN Icon Plus, Politeknik Negeri Sriwijaya, Firefly III, Laravel, MySQL, etc.).
    - In Bahasa Indonesia mode apply the same rule in reverse: no English sentences, but keep standard technical terms (REST API, webhook, Laravel) as-is.
+   - In Bahasa Indonesia mode, education `notes` MUST use Indonesian terms: write "IPK 3.63 / 4.00" (never "GPA"), and in the `summary` write "IPK" instead of "GPA". Keep project names and proper nouns unchanged.
+
+15. NO VERB / ACTIVITY DRIFT (BULLETS — CRITICAL):
+   - A tailored bullet may ONLY re-order/re-phrase the facts of its source bullet and pick JD keywords that genuinely match those facts. It must NEVER add a verb or activity that is absent from the source bullet: "documented", "designed", "led", "managed", "architected", "optimized", "reduced", "ensured", "improved", "streamlined", and their Indonesian equivalents. Example: source "Implemented unit tests" must NOT become "Documented and implemented unit tests" or "ensuring documentation of parsing logic".
+   - Keep the source's main verb (or a plain synonym). If a JD keyword has no matching fact in the source bullet, leave it out of that bullet.
+   - Numbers and qualifiers (counts, percentages, access levels) must stay in the SAME bullet they came from, with the same unit/context. Never move a number to a different bullet.
+   - FORBIDDEN generic phrases anywhere (summary and bullets): "proven ability", "proven track record", "highly motivated", "eager to contribute", "strong passion", "passionate", "high aptitude", "rapidly mastering", "quick/fast learner", "self-motivated", "team player", "hard-working", "dynamic team", "cutting-edge", "seeking opportunities".
 
 USER ADDITIONAL INSTRUCTIONS (apply after the hard constraints above — never at the cost of them):
 {$customInstructionsSection}
@@ -829,20 +796,203 @@ PROMPT;
     }
 
     /**
+     * Call Gemini with key rotation + backoff. Returns ['text' => ?string, 'error' => ?string].
+     * Never touches the GeneratedCv, so it is safe for the optional correction retry.
+     *
+     * @return array{text: ?string, error: ?string}
+     */
+    protected function callGemini(string $prompt, string $model, string $apiKey): array
+    {
+        $maxAttempts = 3;
+        $attempt = 0;
+        $delay = 1;
+
+        while ($attempt < $maxAttempts) {
+            $attempt++;
+
+            // Rotasi key: tiap percobaan memakai key berikutnya (bila GEMINI_API_KEY_2/_3 diisi).
+            $geminiKeys = config('services.gemini.keys') ?: [$apiKey];
+            $activeKey = $geminiKeys[($attempt - 1) % count($geminiKeys)];
+            $url = "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent?key={$activeKey}";
+
+            try {
+                $response = Http::timeout(120)
+                    ->withHeaders(['Content-Type' => 'application/json'])
+                    ->post($url, [
+                        'contents' => [
+                            ['parts' => [['text' => $prompt]]],
+                        ],
+                        'generationConfig' => [
+                            'responseMimeType' => 'application/json',
+                        ],
+                    ]);
+
+                if (in_array($response->status(), [429, 500, 502, 503, 504], true)) {
+                    if ($attempt >= $maxAttempts) {
+                        return ['text' => null, 'error' => "Gemini sementara tidak tersedia (HTTP " . $response->status() . ") setelah {$maxAttempts} percobaan: " . $response->body()];
+                    }
+                    sleep($delay);
+                    $delay *= 2;
+                    continue;
+                }
+
+                if ($response->failed()) {
+                    return ['text' => null, 'error' => "Gemini API error: HTTP " . $response->status() . " - " . $response->body()];
+                }
+
+                $text = $response->json()['candidates'][0]['content']['parts'][0]['text'] ?? '';
+
+                return ['text' => (string) $text, 'error' => null];
+            } catch (Exception $e) {
+                if ($attempt >= $maxAttempts) {
+                    return ['text' => null, 'error' => "Koneksi ke AI Gemini gagal atau timeout (60s): " . $e->getMessage()];
+                }
+                sleep($delay);
+                $delay *= 2;
+            }
+        }
+
+        return ['text' => null, 'error' => 'Gemini tidak merespons.'];
+    }
+
+    /**
+     * Strip markdown fences and decode JSON. Returns [decoded|null, cleanedText, errorMessage|null].
+     *
+     * @return array{0: ?array, 1: string, 2: ?string}
+     */
+    protected function parseAiJson(string $text): array
+    {
+        $text = trim($text);
+        if (preg_match('/^```(?:json)?\s*([\s\S]*?)\s*```$/i', $text, $matches)) {
+            $text = trim($matches[1]);
+        }
+
+        $decoded = json_decode($text, true);
+        if (json_last_error() !== JSON_ERROR_NONE || !is_array($decoded)) {
+            return [null, $text, json_last_error_msg()];
+        }
+
+        return [$decoded, $text, null];
+    }
+
+    /**
+     * ONE correction retry: re-asks Gemini with the exact phrases/locations that failed.
+     * Returns null when the retry call, JSON or ID validation fails (caller keeps the first output).
+     *
+     * @return array{decoded: array, issues: array}|null
+     */
+    protected function retryTailoring(
+        string $prompt,
+        array $previous,
+        array $issues,
+        string $model,
+        string $apiKey,
+        array $masterProfile,
+        ?string $outputLanguage
+    ): ?array {
+        $call = $this->callGemini($this->buildCorrectionPrompt($prompt, $previous, $issues), $model, $apiKey);
+        if ($call['error'] !== null || empty($call['text'])) {
+            return null;
+        }
+
+        [$decoded] = $this->parseAiJson($call['text']);
+        if ($decoded === null || !$this->validateHardConstraints($masterProfile, $decoded)['valid']) {
+            return null;
+        }
+
+        return [
+            'decoded' => $decoded,
+            'issues' => $this->retryableIssues($this->collectFaithfulnessIssues($masterProfile, $decoded, $outputLanguage)),
+        ];
+    }
+
+    /**
+     * Correction message naming each offending phrase and where it sits.
+     */
+    protected function buildCorrectionPrompt(string $prompt, array $previous, array $issues): string
+    {
+        $lines = array_map(function (array $issue) {
+            $phrase = $issue['phrase'] !== '' ? "\"{$issue['phrase']}\"" : '(see message)';
+
+            return "- [{$issue['location']}] {$phrase}: {$issue['message']}";
+        }, $issues);
+
+        $previousJson = json_encode($previous, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+        return $prompt . "\n\n"
+            . "CORRECTION ROUND (this is the ONLY retry):\n"
+            . "Your previous output below violated the faithfulness rules. Problems found, with their location:\n"
+            . implode("\n", $lines) . "\n\n"
+            . "PREVIOUS OUTPUT:\n{$previousJson}\n\n"
+            . "Regenerate the COMPLETE JSON in the same schema. Fix ONLY the problems listed: delete the generic phrases, "
+            . "and rewrite each flagged bullet using only the verb and facts of its own source bullet (no added verbs/activities, "
+            . "numbers only in the bullet they came from). Keep every source_id / source_bullet_id unchanged. Output ONLY valid JSON.";
+    }
+
+    /**
+     * Issue types that justify the single automatic correction retry.
+     */
+    protected function retryableIssues(array $issues): array
+    {
+        $types = ['generic', 'overclaim', 'tech', 'number_ungrounded', 'verb_drift', 'number_drift'];
+
+        return array_values(array_filter($issues, fn (array $issue) => in_array($issue['type'], $types, true)));
+    }
+
+    /**
      * Deterministic faithfulness validator to detect overclaims, ungrounded numbers, or unlisted skills.
+     *
+     * @return array<int, string> Human-readable warnings.
      */
     protected function checkFaithfulness(array $masterProfile, array $decoded, ?string $outputLanguage = null): array
     {
-        $warnings = [];
-        $masterText = mb_strtolower(json_encode($masterProfile, JSON_UNESCAPED_UNICODE));
+        $messages = array_map(
+            fn (array $issue) => $issue['message'],
+            $this->collectFaithfulnessIssues($masterProfile, $decoded, $outputLanguage)
+        );
 
+        return array_values(array_unique($messages));
+    }
+
+    /**
+     * Structured faithfulness findings: ['type', 'message', 'location', 'phrase'].
+     */
+    protected function collectFaithfulnessIssues(array $masterProfile, array $decoded, ?string $outputLanguage = null): array
+    {
+        $issues = [];
+        $add = function (string $type, string $message, string $location = '', string $phrase = '') use (&$issues) {
+            $issues[] = compact('type', 'message', 'location', 'phrase');
+        };
+
+        $masterText = mb_strtolower(json_encode($masterProfile, JSON_UNESCAPED_UNICODE));
         $tailored = $decoded['tailored_cv'] ?? [];
-        $bullets = collect($tailored['experiences'] ?? [])
-            ->merge($tailored['projects'] ?? [])
-            ->flatMap(fn($x) => $x['bullet_points'] ?? [])
-            ->map(fn($b) => is_array($b) ? ($b['content'] ?? '') : (string) $b)
-            ->push($tailored['summary'] ?? '')
-            ->implode(' ');
+
+        // Source bullet lookup (experience and project ids live in different tables, so keep them apart).
+        $sources = ['experiences' => [], 'projects' => []];
+        foreach (['experiences', 'projects'] as $section) {
+            foreach ($masterProfile[$section] ?? [] as $entry) {
+                foreach ($entry['bullet_points'] ?? [] as $b) {
+                    $sources[$section][(string) ($b['id'] ?? '')] = (string) ($b['content'] ?? '');
+                }
+            }
+        }
+
+        // Every free-text field of the output with a readable location label.
+        $fields = [['loc' => 'summary', 'text' => (string) ($tailored['summary'] ?? ''), 'section' => null, 'bullet_id' => null]];
+        foreach (['experiences', 'projects'] as $section) {
+            foreach ($tailored[$section] ?? [] as $entry) {
+                $label = (string) ($entry['company'] ?? $entry['name'] ?? $entry['source_id'] ?? '?');
+                foreach ($entry['bullet_points'] ?? [] as $b) {
+                    $id = is_array($b) ? (string) ($b['source_bullet_id'] ?? '') : '';
+                    $fields[] = [
+                        'loc' => "{$section}[{$label}] bullet #{$id}",
+                        'text' => is_array($b) ? (string) ($b['content'] ?? '') : (string) $b,
+                        'section' => $section,
+                        'bullet_id' => $id,
+                    ];
+                }
+            }
+        }
 
         // 1. Skill check: skills in output should exist in master profile
         $masterSkills = collect($masterProfile['skills'] ?? [])->pluck('name')->map(fn($v) => mb_strtolower((string) $v));
@@ -858,7 +1008,7 @@ PROMPT;
                         }
                     }
                     if (!$found) {
-                        $warnings[] = "Keahlian '{$sk}' tidak terdaftar langsung di Master Profile.";
+                        $add('skill', "Keahlian '{$sk}' tidak terdaftar langsung di Master Profile.", 'skills_highlighted', (string) $sk);
                     }
                 }
             }
@@ -872,24 +1022,6 @@ PROMPT;
             'expert' => 'Klaim kata "expert" terdeteksi.',
             'eliminate' => 'Kata "eliminate" terdeteksi, lebih aman menggunakan "reduce".'
         ];
-        foreach ($escalationWords as $word => $msg) {
-            if (str_contains(mb_strtolower($bullets), $word) && !str_contains($masterText, $word)) {
-                $warnings[] = $msg;
-            }
-        }
-
-        // 3. Numbers / Metrics check (e.g. 50%, 100 orang)
-        preg_match_all('/\b\d+(?:[.,]\d+)?%?\b/', $bullets, $matches);
-        if (!empty($matches[0])) {
-            foreach (array_unique($matches[0]) as $num) {
-                if (in_array($num, ['2023', '2024', '2025', '2026', '1', '2', '3', '8', '11', '12'])) {
-                    continue;
-                }
-                if (!str_contains($masterText, mb_strtolower($num))) {
-                    $warnings[] = "Angka/metrik '{$num}' tidak ditemukan di Master Profile. Pastikan data ini riil jika ditanya saat wawancara.";
-                }
-            }
-        }
 
         // 4. Generic filler / buzzword claims (unverifiable noise for recruiters)
         $genericPhrases = [
@@ -913,11 +1045,6 @@ PROMPT;
             'seeking opportunities' => 'Frasa "seeking opportunities" tidak perlu ada di CV.',
             'modern javascript frameworks' => 'Klaim "modern JavaScript frameworks" tidak didukung Master Profile (JavaScript/Alpine.js saja).',
         ];
-        foreach ($genericPhrases as $phrase => $message) {
-            if (str_contains(mb_strtolower($bullets), $phrase)) {
-                $warnings[] = $message;
-            }
-        }
 
         // 5. Technologies claimed but absent from the Master Profile
         $unsupportedTech = [
@@ -925,12 +1052,55 @@ PROMPT;
             '.NET', 'Kubernetes', 'AWS', 'GCP', 'Azure', 'MongoDB', 'Redis', 'Django',
             'GraphQL', 'Livewire', 'Flutter',
         ];
-        $outputLower = mb_strtolower($bullets);
-        $masterLower = mb_strtolower(json_encode($masterProfile, JSON_UNESCAPED_UNICODE));
-        foreach ($unsupportedTech as $tech) {
-            $pattern = '/(?<![a-z0-9])' . preg_quote(mb_strtolower($tech), '/') . '(?![a-z0-9])/i';
-            if (preg_match($pattern, $outputLower) && !preg_match($pattern, $masterLower)) {
-                $warnings[] = "Teknologi '{$tech}' disebut di CV tetapi tidak ada di Master Profile — hapus, atau pastikan Anda benar-benar menguasainya sebelum ditanya di interview.";
+
+        $trivialNumbers = ['2023', '2024', '2025', '2026', '1', '2', '3', '8', '11', '12'];
+
+        foreach ($fields as $field) {
+            $lower = mb_strtolower($field['text']);
+            $loc = $field['loc'];
+
+            foreach ($escalationWords as $word => $msg) {
+                if (str_contains($lower, $word) && !str_contains($masterText, $word)) {
+                    $add('overclaim', $msg, $loc, $word);
+                }
+            }
+
+            // 3. Numbers / Metrics check (e.g. 50%, 100 orang)
+            preg_match_all('/\b\d+(?:[.,]\d+)?%?\b/', $field['text'], $matches);
+            foreach (array_unique($matches[0] ?? []) as $num) {
+                if (in_array($num, $trivialNumbers, true)) {
+                    continue;
+                }
+                if (!str_contains($masterText, mb_strtolower($num))) {
+                    $add('number_ungrounded', "Angka/metrik '{$num}' tidak ditemukan di Master Profile. Pastikan data ini riil jika ditanya saat wawancara.", $loc, $num);
+                }
+            }
+
+            foreach ($genericPhrases as $phrase => $message) {
+                if (str_contains($lower, $phrase)) {
+                    $add('generic', $message, $loc, $phrase);
+                }
+            }
+
+            foreach ($unsupportedTech as $tech) {
+                $pattern = '/(?<![a-z0-9])' . preg_quote(mb_strtolower($tech), '/') . '(?![a-z0-9])/i';
+                if (preg_match($pattern, $lower) && !preg_match($pattern, $masterText)) {
+                    $add('tech', "Teknologi '{$tech}' disebut di CV tetapi tidak ada di Master Profile — hapus, atau pastikan Anda benar-benar menguasainya sebelum ditanya di interview.", $loc, $tech);
+                }
+            }
+
+            // 7 + 8. Per-bullet comparison against the ORIGINAL source bullet.
+            $sourceText = $field['section'] !== null ? ($sources[$field['section']][$field['bullet_id']] ?? null) : null;
+            if ($sourceText === null) {
+                continue;
+            }
+
+            foreach ($this->verbDrift($field['text'], $sourceText) as $verb) {
+                $add('verb_drift', "Verb drift: kata kerja/aktivitas \"{$verb}\" muncul di bullet hasil tetapi tidak ada di source bullet ({$loc}). Pastikan Anda memang melakukannya, atau kembalikan ke kata kerja asli.", $loc, $verb);
+            }
+
+            foreach ($this->numberDrift($field['text'], $sourceText, $masterText, $trivialNumbers) as $num) {
+                $add('number_drift', "Angka/kualifikasi '{$num}' muncul di bullet ini ({$loc}) tetapi berasal dari bullet lain di Master Profile — konteksnya bisa berbeda dari aslinya.", $loc, $num);
             }
         }
 
@@ -970,13 +1140,103 @@ PROMPT;
             }
 
             if (!empty($foundMarkers)) {
-                $warnings[] = 'Teks CV masih Bahasa Indonesia padahal output language = English (terdeteksi: '
+                $add('language', 'Teks CV masih Bahasa Indonesia padahal output language = English (terdeteksi: '
                     . implode(', ', array_slice($foundMarkers, 0, 4))
-                    . '). Terjemahkan semua bullet, nama skill, dan nama proyek agar konsisten.';
+                    . '). Terjemahkan semua bullet, nama skill, dan nama proyek agar konsisten.');
             }
         }
 
-        return array_values(array_unique($warnings));
+        return $issues;
+    }
+
+    /**
+     * Sensitive verbs/activities (EN + ID) that must not appear in a tailored bullet unless the source has them.
+     * Each family: [output pattern, source pattern (broader, so related nouns in the source count as support)].
+     */
+    protected function sensitiveVerbFamilies(): array
+    {
+        return [
+            'documented' => [
+                '/\b(documented|documenting|documentation|dokumentasi|mendokumentasikan|didokumentasikan)\b/iu',
+                '/\b(document\w*|dokumen\w*|mendokumentasi\w*)\b/iu',
+            ],
+            'designed' => [
+                '/\b(designed|designing|merancang|dirancang|mendesain|didesain)\b/iu',
+                '/\b(design\w*|desain\w*|rancang\w*|merancang|mendesain|erd|uml)\b/iu',
+            ],
+            'led' => [
+                '/\b(led|leading|memimpin|dipimpin)\b/iu',
+                '/\b(led|lead\w*|pimpin\w*|memimpin|ketua|koordinator)\b/iu',
+            ],
+            'managed' => [
+                '/\b(managed|managing|mengelola|dikelola)\b/iu',
+                '/\b(manag\w*|kelola\w*|mengelola|pengelolaan)\b/iu',
+            ],
+            'architected' => [
+                '/\b(architected|architecting|mengarsitekturkan)\b/iu',
+                '/\b(architect\w*|arsitektur\w*)\b/iu',
+            ],
+            'optimized' => [
+                '/\b(optimi[sz]ed|optimi[sz]ing|mengoptimalkan|dioptimalkan|optimasi)\b/iu',
+                '/\b(optimi\w*|optimal\w*|optimasi)\b/iu',
+            ],
+            'reduced' => [
+                '/\b(reduced|reducing|mengurangi|dikurangi|menurunkan|memangkas)\b/iu',
+                '/\b(reduc\w*|kurang\w*|mengurangi|turun\w*|menurunkan|pangkas\w*|memangkas|pengurangan)\b/iu',
+            ],
+        ];
+    }
+
+    /**
+     * Sensitive verbs present in the output bullet but absent from its source bullet.
+     *
+     * @return array<int, string> The offending words as written in the output.
+     */
+    protected function verbDrift(string $output, string $source): array
+    {
+        $drift = [];
+        foreach ($this->sensitiveVerbFamilies() as [$outputPattern, $sourcePattern]) {
+            if (preg_match($outputPattern, $output, $m) && !preg_match($sourcePattern, $source)) {
+                $drift[] = mb_strtolower($m[0]);
+            }
+        }
+
+        return $drift;
+    }
+
+    /**
+     * Numbers in the output bullet that are not in its own source bullet but exist elsewhere in the profile.
+     * A trailing % must also be present (as % / persen) next to that number in the source.
+     *
+     * @return array<int, string>
+     */
+    protected function numberDrift(string $output, string $source, string $masterText, array $trivialNumbers): array
+    {
+        preg_match_all('/(?<![\w.,])\d+(?:[.,]\d+)?%?/u', $output, $matches);
+
+        $drift = [];
+        foreach (array_unique($matches[0] ?? []) as $token) {
+            $digits = rtrim($token, '%');
+            $isPercent = str_ends_with($token, '%');
+
+            if (in_array($digits, $trivialNumbers, true)) {
+                continue;
+            }
+
+            // Fully invented numbers are reported by the ungrounded-number check instead.
+            if (!str_contains($masterText, mb_strtolower($digits))) {
+                continue;
+            }
+
+            $numberPattern = '(?<![\d.,])' . preg_quote($digits, '/') . '(?!\d)';
+            $suffix = $isPercent ? '\s?(?:%|persen|percent)' : '';
+
+            if (!preg_match('/' . $numberPattern . $suffix . '/iu', $source)) {
+                $drift[] = $token;
+            }
+        }
+
+        return $drift;
     }
 
     /**
