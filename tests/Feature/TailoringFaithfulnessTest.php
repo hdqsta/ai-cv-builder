@@ -646,4 +646,59 @@ class TailoringFaithfulnessTest extends TestCase
         }
         $this->assertSame(['Builds the module.', false], $this->invokeEngine('toPastTenseBullet', 'Builds the module.'));
     }
+
+    // ---- Intensifier adverbs ----------------------------------------------
+
+    public function test_intensifiers_absent_from_source_are_flagged_as_overclaim(): void
+    {
+        $cases = [
+            'independently' => 'Independently implemented unit tests for the parsing logic.',
+            'securely' => 'Implemented unit tests that securely cover the parsing logic.',
+            'seamlessly' => 'Seamlessly implemented unit tests for the parsing logic.',
+            'efficiently' => 'Efficiently implemented unit tests for the parsing logic.',
+            'robust' => 'Implemented robust unit tests for the parsing logic.',
+            'secara mandiri' => 'Mengimplementasikan unit test secara mandiri.',
+        ];
+
+        foreach ($cases as $word => $bullet) {
+            $issues = $this->invokeEngine('collectFaithfulnessIssues', $this->masterProfile(), $this->cvOutput('S.', $bullet), 'en');
+            $hits = array_values(array_filter($issues, fn ($i) => $i['type'] === 'overclaim' && $i['phrase'] === $word));
+
+            $this->assertCount(1, $hits, "'{$word}' should be flagged");
+            $this->assertSame('projects[SIMONA] bullet #' . $this->projBulletId, $hits[0]['location']);
+        }
+    }
+
+    public function test_intensifier_present_in_source_is_allowed(): void
+    {
+        $this->project->bulletPoints()->whereKey($this->projBulletId)->update([
+            'content' => 'Mengimplementasikan unit test secara mandiri dan efisien untuk logika parsing.',
+        ]);
+
+        $out = $this->cvOutput('S.', 'Independently and efficiently implemented unit tests for the parsing logic.');
+        $issues = $this->invokeEngine('collectFaithfulnessIssues', $this->masterProfile(), $out, 'en');
+
+        $this->assertSame([], array_values(array_filter($issues, fn ($i) => in_array($i['phrase'], ['independently', 'efficiently'], true))));
+    }
+
+    public function test_intensifier_drift_triggers_the_retry(): void
+    {
+        $bad = $this->cvOutput('Informatics graduate.', 'Seamlessly implemented unit tests for the parsing logic.');
+        $good = $this->cvOutput('Informatics graduate.', 'Implemented unit tests for the parsing logic.');
+
+        Http::fake([
+            'generativelanguage.googleapis.com/*' => Http::sequence()
+                ->push($this->geminiReply($bad))
+                ->push($this->geminiReply($good)),
+        ]);
+
+        $cv = $this->newSession();
+        app(TailoringEngine::class)->generate($cv);
+        $raw = $cv->refresh()->tailored_cv_raw;
+
+        Http::assertSentCount(2);
+        $this->assertSame(3, $raw['meta']['faithfulness_retry']['skor_before']); // overclaim = 3
+        $this->assertTrue($raw['meta']['faithfulness_retry']['applied']);
+        $this->assertSame('Implemented unit tests for the parsing logic.', $raw['tailored_cv']['projects'][0]['bullet_points'][0]['content']);
+    }
 }

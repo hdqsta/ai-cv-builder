@@ -1900,6 +1900,10 @@ PROMPT;
                 $add('verb_drift', "Verb drift: kata kerja/aktivitas \"{$verb}\" muncul di bullet hasil tetapi tidak ada di source bullet ({$loc}). Pastikan Anda memang melakukannya, atau kembalikan ke kata kerja asli.", $loc, $verb);
             }
 
+            foreach ($this->intensifierDrift($field['text'], $sourceText) as $word) {
+                $add('overclaim', "Kata penguat \"{$word}\" muncul di bullet hasil ({$loc}) tetapi tidak ada di source bullet — klaim kualitas ini tidak terbukti; hapus atau kembalikan ke kalimat asli.", $loc, $word);
+            }
+
             foreach ($this->numberDrift($field['text'], $sourceText, $masterText, $trivialNumbers) as $num => $elsewhere) {
                 $add('number_drift', $elsewhere
                     ? "Angka/kualifikasi '{$num}' muncul di bullet ini ({$loc}) tetapi berasal dari bullet lain di Master Profile — konteksnya bisa berbeda dari aslinya."
@@ -2020,6 +2024,53 @@ PROMPT;
                 '/\b(deliver\w*|serah\w*|menyerahkan|sampaikan|menyampaikan|hasil|menghasilkan)\b/iu',
             ],
         ];
+    }
+
+    /**
+     * Quality-boosting adverbs/adjectives (EN + ID) that must come from the source bullet.
+     * Each family: [output pattern, source pattern (broader: related words in the source count as support)].
+     */
+    protected function intensifierFamilies(): array
+    {
+        return [
+            'independently' => [
+                '/\b(independently|secara mandiri)\b/iu',
+                '/\b(independen\w*|mandiri|sendiri)\b/iu',
+            ],
+            'securely' => [
+                '/\b(securely|secara aman)\b/iu',
+                '/\b(secur\w*|aman|keamanan|enkripsi|encrypt\w*)\b/iu',
+            ],
+            'seamlessly' => [
+                '/\b(seamless|seamlessly|tanpa hambatan|secara mulus)\b/iu',
+                '/\b(seamless\w*|mulus|lancar|tanpa hambatan)\b/iu',
+            ],
+            'efficiently' => [
+                '/\b(efficiently|secara efisien)\b/iu',
+                '/\b(efficien\w*|efisien\w*)\b/iu',
+            ],
+            'robust' => [
+                '/\b(robust|robustly|tangguh)\b/iu',
+                '/\b(robust\w*|tangguh|andal|handal)\b/iu',
+            ],
+        ];
+    }
+
+    /**
+     * Intensifiers present in the output bullet but absent from its source bullet.
+     *
+     * @return array<int, string>
+     */
+    protected function intensifierDrift(string $output, string $source): array
+    {
+        $drift = [];
+        foreach ($this->intensifierFamilies() as [$outputPattern, $sourcePattern]) {
+            if (preg_match($outputPattern, $output, $m) && !preg_match($sourcePattern, $source)) {
+                $drift[] = mb_strtolower($m[0]);
+            }
+        }
+
+        return $drift;
     }
 
     /**
