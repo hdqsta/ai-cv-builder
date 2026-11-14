@@ -491,6 +491,15 @@ class TailoringController extends Controller
         $dateStr = now()->format('Y-m-d');
         $fileName = "CV_{$sanitizedName}_{$dateStr}.pdf";
 
+        // Opsional: ?save=nama-file menyimpan salinan PDF ke folder job-hunt (dipakai tugas harian lamaran)
+        $saveName = preg_replace('/[^A-Za-z0-9_\-]/', '', (string) request()->query('save', ''));
+        if ($saveName !== '') {
+            $saveDir = 'C:\\Users\\User\\job-hunt\\pdf';
+            if (is_dir($saveDir)) {
+                file_put_contents($saveDir . DIRECTORY_SEPARATOR . $saveName . '.pdf', $pdf->output());
+            }
+        }
+
         return $pdf->download($fileName);
     }
 
