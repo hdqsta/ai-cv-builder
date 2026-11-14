@@ -56,6 +56,11 @@ class TailoringEngine
         while ($attempt < $maxAttempts) {
             $attempt++;
 
+            // Rotasi key: tiap percobaan memakai key berikutnya (bila GEMINI_API_KEY_2/_3 diisi).
+            $geminiKeys = config('services.gemini.keys') ?: [$apiKey];
+            $activeKey = $geminiKeys[($attempt - 1) % count($geminiKeys)];
+            $url = "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent?key={$activeKey}";
+
             try {
                 $response = Http::timeout(120)
                     ->withHeaders([
@@ -74,9 +79,9 @@ class TailoringEngine
                         ]
                     ]);
 
-                if ($response->status() === 429) {
+                if (in_array($response->status(), [429, 500, 502, 503, 504], true)) {
                     if ($attempt >= $maxAttempts) {
-                        $this->markAsFailed($generatedCv, "Rate Limit Exceeded (HTTP 429) saat menghubungi AI Gemini.");
+                        $this->markAsFailed($generatedCv, "Gemini sementara tidak tersedia (HTTP " . $response->status() . ") setelah {$maxAttempts} percobaan: " . $response->body());
                         return;
                     }
                     sleep($delay);
