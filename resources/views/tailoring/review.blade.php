@@ -135,7 +135,7 @@
             {{-- Re-tailor Key Projects (translate + align with JD) for the saved version --}}
             @if (!$generatedCv->is_instant_check && !empty($tailoredData['projects']) && !in_array($generatedCv->status->value, ['scoring', 'tailoring']))
                 <form action="{{ route('tailoring.projects.retailor', $generatedCv) }}" method="POST"
-                      onsubmit="return confirm('AI akan men-tailor ulang SEMUA key project (terjemah + sesuaikan dengan JD). Editan yang belum disimpan akan hilang. Lanjutkan?');">
+                      data-confirm="AI akan men-tailor ulang SEMUA key project (terjemah + sesuaikan dengan JD). Editan yang belum disimpan akan hilang. Lanjutkan?">
                     @csrf
                     <button type="submit" title="Terjemahkan & sesuaikan semua key project dengan bahasa CV dan Job Description"
                             class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-100 font-bold text-xs border border-slate-600/70 shadow-lg transition-all hover:scale-[1.02]">

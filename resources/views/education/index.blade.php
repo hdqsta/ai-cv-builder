@@ -33,7 +33,7 @@
                                 Edit
                             </a>
                             <form action="{{ route('education.destroy', $education) }}" method="POST"
-                                  onsubmit="return confirm('Are you sure you want to delete this education entry?');">
+                                  data-confirm="Are you sure you want to delete this education entry?">
                                 @csrf
                                 @method('DELETE')
                                 <button type="submit"

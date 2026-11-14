@@ -158,6 +158,8 @@
             </div>
         </div>
     </footer>
+
+    @include('partials.confirm-modal')
 </body>
 </html>
 

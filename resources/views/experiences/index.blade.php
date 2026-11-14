@@ -33,7 +33,7 @@
                                 Edit
                             </a>
                             <form action="{{ route('experiences.destroy', $experience) }}" method="POST"
-                                  onsubmit="return confirm('Are you sure you want to delete this experience?');">
+                                  data-confirm="Are you sure you want to delete this experience?">
                                 @csrf
                                 @method('DELETE')
                                 <button type="submit"
