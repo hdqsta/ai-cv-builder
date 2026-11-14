@@ -286,11 +286,52 @@ class TailoringEngine
      */
     protected function projectIssues(array $masterProfile, array $masterProject, array $tailoredProject, ?string $outputLanguage): array
     {
-        return $this->collectFaithfulnessIssues(
+        $issues = $this->projectStructureIssues($masterProject, $tailoredProject);
+
+        return array_merge($issues, $this->collectFaithfulnessIssues(
             $masterProfile,
             ['tailored_cv' => ['summary' => '', 'experiences' => [], 'skills_highlighted' => [], 'projects' => [$tailoredProject]]],
             $outputLanguage
-        );
+        ));
+    }
+
+    /**
+     * Bullet-structure rules for a tailored project: every bullet needs a valid, unique
+     * source_bullet_id and there can never be more bullets than the source project has.
+     */
+    protected function projectStructureIssues(array $masterProject, array $tailoredProject): array
+    {
+        $label = (string) ($tailoredProject['name'] ?? $masterProject['name'] ?? $masterProject['id'] ?? '?');
+        $validIds = array_map('strval', array_column($masterProject['bullet_points'] ?? [], 'id'));
+        $bullets = is_array($tailoredProject['bullet_points'] ?? null) ? $tailoredProject['bullet_points'] : [];
+
+        $issues = [];
+        $add = function (string $message, string $location, string $phrase = '') use (&$issues) {
+            $issues[] = ['type' => 'structure', 'message' => $message, 'location' => $location, 'phrase' => $phrase];
+        };
+
+        $seen = [];
+        foreach ($bullets as $bullet) {
+            $id = is_array($bullet) ? (string) ($bullet['source_bullet_id'] ?? '') : '';
+            $loc = "projects[{$label}] bullet #{$id}";
+
+            if (!in_array($id, $validIds, true)) {
+                $add("Bullet tanpa source_bullet_id yang valid ('{$id}'): setiap bullet hasil WAJIB membawa id bullet source yang ada.", $loc, $id);
+            } elseif (isset($seen[$id])) {
+                $add("source_bullet_id '{$id}' dipakai lebih dari satu kali: satu source bullet hanya boleh menjadi satu bullet.", $loc, $id);
+            }
+            $seen[$id] = true;
+
+            if (trim((string) (is_array($bullet) ? ($bullet['content'] ?? '') : '')) === '') {
+                $add('Bullet kosong.', $loc, $id);
+            }
+        }
+
+        if (count($bullets) > count($validIds)) {
+            $add('Jumlah bullet (' . count($bullets) . ') melebihi jumlah bullet source (' . count($validIds) . '); jangan menambah bullet atau memecah satu bullet menjadi beberapa.', "projects[{$label}]", (string) count($bullets));
+        }
+
+        return $issues;
     }
 
     /**
@@ -461,7 +502,7 @@ STRICT RULES:
 3. Translate/reframe every human-readable string into the output language. A project name containing Indonesian descriptive words MUST be translated (e.g. "SIMONA (Sistem Monitoring Aging Aktivasi)" -> "SIMONA (Service Activation Aging Monitoring System)"). Brand/product names (SIMONA, Firefly III, Telegram, Laravel, MySQL, Gemini) stay as-is.
 4. NO generic filler ("proven ability", "proven track record", "highly motivated", "strong passion", "eager to contribute", "rapidly mastering"). Start each bullet with an action verb and keep it to one line.
    NO VERB DRIFT: never add a verb/activity absent from the source bullet (documented, designed, led, managed, architected, optimized, reduced, ...). Only re-order wording and pick JD keywords that match facts already in the source bullet. Keep numbers in the bullet they came from.
-5. Keep at most 4 bullets per project (drop the weakest, keep the most technical/verifiable ones).
+5. BULLET LIMIT: output AT MOST as many bullets as the source project has (a project with 2 source bullets gets 2 or fewer — never 3 or 4). One source bullet becomes one output bullet; never split a bullet, never merge bullets, never pull facts from another bullet. EVERY output bullet MUST carry a `source_bullet_id` copied from the input, and each `source_bullet_id` may be used only ONCE per project.
 6. `tech_stack` may only contain technologies already listed for that project's `tech_stack` in the input.
 7. Output ONLY valid JSON, no markdown fences, no commentary.
 
@@ -502,15 +543,19 @@ PROMPT;
             $master = $masterById[$sourceId];
             $validBulletIds = array_map('strval', array_column($master['bullet_points'] ?? [], 'id'));
 
+            // Every bullet needs a valid source_bullet_id, each source is used at most once,
+            // and the result can never be longer than the source project.
             $bullets = [];
+            $used = [];
             foreach ($project['bullet_points'] ?? [] as $bullet) {
                 $bulletId = (string) ($bullet['source_bullet_id'] ?? '');
                 $content = trim((string) ($bullet['content'] ?? ''));
 
-                if ($content === '' || !in_array($bulletId, $validBulletIds, true)) {
+                if ($content === '' || !in_array($bulletId, $validBulletIds, true) || isset($used[$bulletId])) {
                     continue;
                 }
 
+                $used[$bulletId] = true;
                 $bullets[] = [
                     'source_bullet_id' => $bulletId,
                     'content' => $content,
@@ -524,15 +569,26 @@ PROMPT;
             $normalized[$sourceId] = [
                 'source_id' => $sourceId,
                 'name' => trim((string) ($project['name'] ?? '')) ?: (string) ($master['name'] ?? ''),
-                'tech_stack' => array_values(array_filter(array_map(
-                    'strval',
-                    (array) ($project['tech_stack'] ?? ($master['tech_stack'] ?? []))
-                ))),
-                'bullet_points' => array_slice($bullets, 0, 4),
+                'tech_stack' => $this->limitTechStack($project['tech_stack'] ?? null, (array) ($master['tech_stack'] ?? [])),
+                'bullet_points' => array_slice($bullets, 0, max(1, count($validBulletIds))),
             ];
         }
 
         return array_values($normalized);
+    }
+
+    /**
+     * tech_stack may only contain technologies already listed for the source project.
+     */
+    protected function limitTechStack(mixed $tailored, array $masterStack): array
+    {
+        $allowed = array_map(fn ($t) => mb_strtolower(trim((string) $t)), $masterStack);
+        $kept = array_values(array_filter(
+            array_map('strval', (array) $tailored),
+            fn ($t) => in_array(mb_strtolower(trim($t)), $allowed, true)
+        ));
+
+        return $kept !== [] ? $kept : array_values(array_map('strval', $masterStack));
     }
 
     /**
@@ -1096,6 +1152,7 @@ PROMPT;
         'tech' => 2,
         'verb_drift' => 1,
         'number_drift' => 1,
+        'structure' => 3, // project bullets only: missing/duplicate source_bullet_id or more bullets than the source
     ];
 
     protected function issueScore(array $issues): int
@@ -1281,7 +1338,7 @@ PROMPT;
      */
     protected function retryableIssues(array $issues): array
     {
-        $types = ['generic', 'overclaim', 'tech', 'number_ungrounded', 'verb_drift', 'number_drift'];
+        $types = ['generic', 'overclaim', 'tech', 'number_ungrounded', 'verb_drift', 'number_drift', 'structure'];
 
         return array_values(array_filter($issues, fn (array $issue) => in_array($issue['type'], $types, true)));
     }
