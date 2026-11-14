@@ -85,14 +85,43 @@ class TailoringEngine
         $retryMeta = null;
         $retryable = $this->retryableIssues($this->collectFaithfulnessIssues($masterProfile, $decoded, $outputLanguage));
         if ($retryable !== []) {
-            $retryMeta = ['attempted' => true, 'issues_before' => count($retryable), 'applied' => false];
+            $scoreBefore = $this->issueScore($retryable);
+            $retryMeta = [
+                'attempted' => true,
+                'applied' => false,
+                'issues_before' => count($retryable),
+                'skor_before' => $scoreBefore,
+            ];
+
             $retried = $this->retryTailoring($prompt, $decoded, $retryable, $model, (string) $apiKey, $masterProfile, $outputLanguage);
-            if ($retried !== null && count($retried['issues']) < count($retryable)) {
-                $decoded = $retried['decoded'];
-                $retryMeta['applied'] = true;
+
+            if (isset($retried['reason'])) {
+                // api_error | invalid_json | invalid_ids: the first output is kept.
+                $retryMeta['reason'] = $retried['reason'];
+                $retryMeta['issues_after'] = count($retryable);
+                $retryMeta['skor_after'] = $scoreBefore;
+            } else {
+                $scoreAfter = $this->issueScore($retried['issues']);
+                $retryMeta['skor_after'] = $scoreAfter;
+                $retryMeta['issues_after'] = count($retried['issues']);
+
+                // Accept when the weighted score is not worse AND generic filler did not increase.
+                if ($scoreAfter <= $scoreBefore
+                    && $this->countIssuesOfType($retried['issues'], 'generic') <= $this->countIssuesOfType($retryable, 'generic')) {
+                    $decoded = $retried['decoded'];
+                    $retryMeta['applied'] = true;
+                } else {
+                    $retryMeta['reason'] = 'not_better';
+                    $retryMeta['issues_after'] = count($retryable);
+                    $retryMeta['skor_after_rejected'] = $scoreAfter;
+                    $retryMeta['skor_after'] = $scoreBefore;
+                }
             }
-            $retryMeta['issues_after'] = $retryMeta['applied'] ? count($retried['issues']) : count($retryable);
         }
+
+        // 3.6. Deterministic clean-up of generic filler that survived (summary only).
+        $sanitized = $this->sanitizeGenericSummary($masterProfile, $decoded);
+        $decoded = $sanitized['decoded'];
 
         $warnings = $this->checkFaithfulness($masterProfile, $decoded, $outputLanguage);
         $decoded['warnings'] = $warnings;
@@ -112,6 +141,9 @@ class TailoringEngine
         $decoded['meta']['custom_instructions'] = $customInstructions !== '' ? $customInstructions : null;
         if ($retryMeta !== null) {
             $decoded['meta']['faithfulness_retry'] = $retryMeta;
+        }
+        if ($sanitized['changes'] !== []) {
+            $decoded['meta']['sanitized'] = $sanitized['changes'];
         }
 
         // 4. Save successful tailored CV raw output
@@ -886,7 +918,7 @@ PROMPT;
      * ONE correction retry: re-asks Gemini with the exact phrases/locations that failed.
      * Returns null when the retry call, JSON or ID validation fails (caller keeps the first output).
      *
-     * @return array{decoded: array, issues: array}|null
+     * @return array{decoded: array, issues: array}|array{reason: string}
      */
     protected function retryTailoring(
         string $prompt,
@@ -896,15 +928,18 @@ PROMPT;
         string $apiKey,
         array $masterProfile,
         ?string $outputLanguage
-    ): ?array {
+    ): array {
         $call = $this->callGemini($this->buildCorrectionPrompt($prompt, $previous, $issues), $model, $apiKey);
         if ($call['error'] !== null || empty($call['text'])) {
-            return null;
+            return ['reason' => 'api_error'];
         }
 
         [$decoded] = $this->parseAiJson($call['text']);
-        if ($decoded === null || !$this->validateHardConstraints($masterProfile, $decoded)['valid']) {
-            return null;
+        if ($decoded === null) {
+            return ['reason' => 'invalid_json'];
+        }
+        if (!$this->validateHardConstraints($masterProfile, $decoded)['valid']) {
+            return ['reason' => 'invalid_ids'];
         }
 
         return [
@@ -937,6 +972,128 @@ PROMPT;
     }
 
     /**
+     * Severity weight per retryable issue type (used to decide whether a retry result is better).
+     */
+    protected const ISSUE_WEIGHTS = [
+        'generic' => 3,
+        'overclaim' => 3,
+        'number_ungrounded' => 3,
+        'tech' => 2,
+        'verb_drift' => 1,
+        'number_drift' => 1,
+    ];
+
+    protected function issueScore(array $issues): int
+    {
+        return array_sum(array_map(fn (array $issue) => self::ISSUE_WEIGHTS[$issue['type']] ?? 0, $issues));
+    }
+
+    protected function countIssuesOfType(array $issues, string $type): int
+    {
+        return count(array_filter($issues, fn (array $issue) => $issue['type'] === $type));
+    }
+
+    /**
+     * Remove generic filler left in the summary after the (single) retry.
+     * - Sentence without any fact (project name, technology, number) is dropped entirely.
+     * - Sentence with facts only loses the phrase ("Proven ability to build X" => "Build X").
+     * Heuristic and deterministic; every change is reported so the user can review it.
+     *
+     * @return array{decoded: array, changes: array<int, array<string, string>>}
+     */
+    protected function sanitizeGenericSummary(array $masterProfile, array $decoded): array
+    {
+        $summary = (string) ($decoded['tailored_cv']['summary'] ?? '');
+        if ($summary === '') {
+            return ['decoded' => $decoded, 'changes' => []];
+        }
+
+        // Fact vocabulary: project names + technologies/skills from the Master Profile.
+        $terms = [];
+        foreach ($masterProfile['projects'] ?? [] as $project) {
+            $terms[] = (string) ($project['name'] ?? '');
+            foreach ($project['tech_stack'] ?? [] as $tech) {
+                $terms[] = (string) $tech;
+            }
+        }
+        foreach ($masterProfile['skills'] ?? [] as $skill) {
+            $name = (string) ($skill['name'] ?? '');
+            $terms[] = $name;
+            foreach (preg_split('/[\/,]/', $name) as $part) {
+                $terms[] = $part;
+            }
+        }
+        $terms = array_values(array_unique(array_filter(
+            array_map(fn ($t) => mb_strtolower(trim($t)), $terms),
+            fn ($t) => mb_strlen($t) >= 2
+        )));
+
+        $hasFact = function (string $sentence) use ($terms): bool {
+            if (preg_match('/\d/', $sentence)) {
+                return true;
+            }
+            $lower = mb_strtolower($sentence);
+            foreach ($terms as $term) {
+                if (preg_match('/(?<![\p{L}\p{N}])' . preg_quote($term, '/') . '(?![\p{L}\p{N}])/u', $lower)) {
+                    return true;
+                }
+            }
+
+            return false;
+        };
+
+        $changes = [];
+        $kept = [];
+
+        foreach (preg_split('/(?<=[.!?])\s+/u', trim($summary)) as $sentence) {
+            $lower = mb_strtolower($sentence);
+            $found = array_values(array_filter(
+                array_keys($this->genericPhrases()),
+                fn (string $phrase) => str_contains($lower, $phrase)
+            ));
+
+            if ($found === []) {
+                $kept[] = $sentence;
+                continue;
+            }
+
+            if (!$hasFact($sentence)) {
+                $changes[] = ['location' => 'summary', 'action' => 'removed_sentence', 'phrase' => implode(', ', $found), 'before' => $sentence];
+                continue;
+            }
+
+            $clean = $sentence;
+            foreach ($found as $phrase) {
+                $clean = preg_replace(
+                    '/(?:\b(?:an?|the)\s+)?' . preg_quote($phrase, '/') . '(?:\s+(?:to|in|of|with|for|about))?[\s,]*/iu',
+                    '',
+                    $clean
+                );
+            }
+            $clean = trim(preg_replace('/\s{2,}/u', ' ', (string) $clean), " \t,;");
+            $clean = mb_strtoupper(mb_substr($clean, 0, 1)) . mb_substr($clean, 1);
+
+            if (mb_strlen($clean) < 6 || !$hasFact($clean)) {
+                $changes[] = ['location' => 'summary', 'action' => 'removed_sentence', 'phrase' => implode(', ', $found), 'before' => $sentence];
+                continue;
+            }
+
+            if (!preg_match('/[.!?]$/u', $clean)) {
+                $clean .= '.';
+            }
+
+            $changes[] = ['location' => 'summary', 'action' => 'removed_phrase', 'phrase' => implode(', ', $found), 'before' => $sentence, 'after' => $clean];
+            $kept[] = $clean;
+        }
+
+        if ($changes !== []) {
+            $decoded['tailored_cv']['summary'] = implode(' ', $kept);
+        }
+
+        return ['decoded' => $decoded, 'changes' => $changes];
+    }
+
+    /**
      * Issue types that justify the single automatic correction retry.
      */
     protected function retryableIssues(array $issues): array
@@ -959,6 +1116,36 @@ PROMPT;
         );
 
         return array_values(array_unique($messages));
+    }
+
+    /**
+     * Generic filler phrases (lowercase) => warning message.
+     *
+     * @return array<string, string>
+     */
+    protected function genericPhrases(): array
+    {
+        return [
+            'highly motivated' => 'Frasa generik "highly motivated" tidak memberi bukti. Ganti dengan fakta konkret dari Master Profile.',
+            'high aptitude' => 'Klaim "high aptitude" tidak terverifikasi. Tunjukkan lewat bukti nyata, bukan kata sifat.',
+            'rapidly mastering' => 'Klaim "rapidly mastering" adalah filler; ganti dengan pencapaian konkret.',
+            'proven ability' => 'Klaim "proven ability" tanpa bukti sebaiknya diganti pencapaian nyata.',
+            'proven track record' => 'Klaim "proven track record" perlu didukung pencapaian yang bisa diverifikasi.',
+            'strong passion' => 'Frasa generik "strong passion" sebaiknya diganti bukti nyata, bukan klaim.',
+            'passionate' => 'Klaim "passionate" tanpa bukti sebaiknya dihapus atau diganti pencapaian konkret.',
+            'dynamic team' => 'Frasa "dynamic team" tidak spesifik; ganti dengan kontribusi nyata Anda.',
+            'hard-working' => 'Klaim "hard-working" tanpa bukti sebaiknya dihapus.',
+            'quick learner' => 'Klaim "quick learner" tanpa bukti sebaiknya diganti contoh nyata.',
+            'fast learner' => 'Klaim "fast learner" tanpa bukti sebaiknya diganti contoh nyata.',
+            'self-motivated' => 'Klaim "self-motivated" adalah filler; sebutkan inisiatif konkret.',
+            'team player' => 'Klaim "team player" tanpa bukti sebaiknya dihapus.',
+            'adapting to complex' => 'Frasa "adapting to complex requirements" adalah filler; sebutkan bukti.',
+            'strong problem-solving' => 'Klaim "strong problem-solving skills" tanpa bukti sebaiknya dihapus.',
+            'eager to contribute' => 'Klaim "eager to contribute" tidak memberi informasi; ganti dengan bukti.',
+            'cutting-edge' => 'Kata "cutting-edge" adalah klaim kosong; sebutkan teknologi yang benar-benar Anda pakai.',
+            'seeking opportunities' => 'Frasa "seeking opportunities" tidak perlu ada di CV.',
+            'modern javascript frameworks' => 'Klaim "modern JavaScript frameworks" tidak didukung Master Profile (JavaScript/Alpine.js saja).',
+        ];
     }
 
     /**
@@ -1031,27 +1218,7 @@ PROMPT;
         ];
 
         // 4. Generic filler / buzzword claims (unverifiable noise for recruiters)
-        $genericPhrases = [
-            'highly motivated' => 'Frasa generik "highly motivated" tidak memberi bukti. Ganti dengan fakta konkret dari Master Profile.',
-            'high aptitude' => 'Klaim "high aptitude" tidak terverifikasi. Tunjukkan lewat bukti nyata, bukan kata sifat.',
-            'rapidly mastering' => 'Klaim "rapidly mastering" adalah filler; ganti dengan pencapaian konkret.',
-            'proven ability' => 'Klaim "proven ability" tanpa bukti sebaiknya diganti pencapaian nyata.',
-            'proven track record' => 'Klaim "proven track record" perlu didukung pencapaian yang bisa diverifikasi.',
-            'strong passion' => 'Frasa generik "strong passion" sebaiknya diganti bukti nyata, bukan klaim.',
-            'passionate' => 'Klaim "passionate" tanpa bukti sebaiknya dihapus atau diganti pencapaian konkret.',
-            'dynamic team' => 'Frasa "dynamic team" tidak spesifik; ganti dengan kontribusi nyata Anda.',
-            'hard-working' => 'Klaim "hard-working" tanpa bukti sebaiknya dihapus.',
-            'quick learner' => 'Klaim "quick learner" tanpa bukti sebaiknya diganti contoh nyata.',
-            'fast learner' => 'Klaim "fast learner" tanpa bukti sebaiknya diganti contoh nyata.',
-            'self-motivated' => 'Klaim "self-motivated" adalah filler; sebutkan inisiatif konkret.',
-            'team player' => 'Klaim "team player" tanpa bukti sebaiknya dihapus.',
-            'adapting to complex' => 'Frasa "adapting to complex requirements" adalah filler; sebutkan bukti.',
-            'strong problem-solving' => 'Klaim "strong problem-solving skills" tanpa bukti sebaiknya dihapus.',
-            'eager to contribute' => 'Klaim "eager to contribute" tidak memberi informasi; ganti dengan bukti.',
-            'cutting-edge' => 'Kata "cutting-edge" adalah klaim kosong; sebutkan teknologi yang benar-benar Anda pakai.',
-            'seeking opportunities' => 'Frasa "seeking opportunities" tidak perlu ada di CV.',
-            'modern javascript frameworks' => 'Klaim "modern JavaScript frameworks" tidak didukung Master Profile (JavaScript/Alpine.js saja).',
-        ];
+        $genericPhrases = $this->genericPhrases();
 
         // 5. Technologies claimed but absent from the Master Profile
         $unsupportedTech = [

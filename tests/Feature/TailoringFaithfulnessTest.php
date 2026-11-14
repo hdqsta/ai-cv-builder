@@ -91,6 +91,11 @@ class TailoringFaithfulnessTest extends TestCase
         return ['candidates' => [['content' => ['parts' => [['text' => json_encode($payload)]]]]]];
     }
 
+    private function geminiReplyRaw(string $text): array
+    {
+        return ['candidates' => [['content' => ['parts' => [['text' => $text]]]]]];
+    }
+
     private function newSession(): GeneratedCv
     {
         return GeneratedCv::create([
@@ -161,7 +166,8 @@ class TailoringFaithfulnessTest extends TestCase
 
     public function test_retry_never_loops_and_remaining_issues_become_warnings(): void
     {
-        $bad = $this->cvOutput('Informatics graduate with a proven track record.', 'Implemented unit tests for the parsing logic.');
+        // React is not in the master profile and the sanitizer does not touch it, so it must stay a warning.
+        $bad = $this->cvOutput('Informatics graduate who built React applications.', 'Implemented unit tests for the parsing logic.');
 
         // Always bad: only 2 calls may be made (original + ONE retry), even though a 3rd reply is queued.
         Http::fake([
@@ -177,8 +183,8 @@ class TailoringFaithfulnessTest extends TestCase
 
         Http::assertSentCount(2);
         $this->assertEquals(CvStatus::Review, $cv->status);
-        $this->assertStringContainsString('proven track record', implode(' | ', $cv->tailored_cv_raw['warnings']));
-        $this->assertFalse($cv->tailored_cv_raw['meta']['faithfulness_retry']['applied']);
+        $this->assertStringContainsString("'React'", implode(' | ', $cv->tailored_cv_raw['warnings']));
+        $this->assertSame(2, $cv->tailored_cv_raw['meta']['faithfulness_retry']['skor_before']);
     }
 
     public function test_clean_output_is_not_retried(): void
@@ -196,7 +202,7 @@ class TailoringFaithfulnessTest extends TestCase
 
     public function test_failed_retry_keeps_first_output_with_warnings(): void
     {
-        $bad = $this->cvOutput('Informatics graduate with proven ability.', 'Implemented unit tests for the parsing logic.');
+        $bad = $this->cvOutput('Informatics graduate who built React applications.', 'Implemented unit tests for the parsing logic.');
 
         Http::fake([
             'generativelanguage.googleapis.com/*' => Http::sequence()
@@ -209,7 +215,7 @@ class TailoringFaithfulnessTest extends TestCase
         $cv->refresh();
 
         $this->assertEquals(CvStatus::Review, $cv->status);
-        $this->assertStringContainsString('proven ability', implode(' | ', $cv->tailored_cv_raw['warnings']));
+        $this->assertStringContainsString("'React'", implode(' | ', $cv->tailored_cv_raw['warnings']));
     }
 
     // ---- Rule 3: verb drift -----------------------------------------------
@@ -385,5 +391,126 @@ class TailoringFaithfulnessTest extends TestCase
         $warnings = implode(' | ', $this->invokeEngine('checkFaithfulness', $this->masterProfile(), $dates, 'en'));
         $this->assertStringNotContainsString("'2025'", $warnings);
         $this->assertStringNotContainsString("'01'", $warnings);
+    }
+
+    // ---- Weighted acceptance, reasons and sanitizer -----------------------
+
+    public function test_retry_that_removes_generic_but_adds_one_verb_drift_is_still_accepted(): void
+    {
+        $first = $this->cvOutput('Informatics graduate with proven ability in Laravel.', 'Implemented unit tests for the parsing logic.');
+        $retry = $this->cvOutput('Informatics graduate who built Laravel applications.', 'Documented and implemented unit tests for the parsing logic.');
+
+        Http::fake([
+            'generativelanguage.googleapis.com/*' => Http::sequence()
+                ->push($this->geminiReply($first))
+                ->push($this->geminiReply($retry)),
+        ]);
+
+        $cv = $this->newSession();
+        app(TailoringEngine::class)->generate($cv);
+        $meta = $cv->refresh()->tailored_cv_raw['meta']['faithfulness_retry'];
+
+        $this->assertTrue($meta['applied']);
+        $this->assertSame(3, $meta['skor_before']); // generic = 3
+        $this->assertSame(1, $meta['skor_after']);  // verb_drift = 1
+        $this->assertArrayNotHasKey('reason', $meta);
+        $this->assertSame(
+            'Documented and implemented unit tests for the parsing logic.',
+            $cv->tailored_cv_raw['tailored_cv']['projects'][0]['bullet_points'][0]['content']
+        );
+        $this->assertStringContainsString('Verb drift', implode(' | ', $cv->tailored_cv_raw['warnings']));
+    }
+
+    public function test_remaining_generic_phrases_in_summary_are_sanitized(): void
+    {
+        $summary = 'Proven ability to build Laravel applications. Highly motivated and eager to contribute.';
+        $out = $this->cvOutput($summary, 'Implemented unit tests for the parsing logic.');
+
+        Http::fake([
+            'generativelanguage.googleapis.com/*' => Http::sequence()
+                ->push($this->geminiReply($out))
+                ->push($this->geminiReply($out)),
+        ]);
+
+        $cv = $this->newSession();
+        app(TailoringEngine::class)->generate($cv);
+        $raw = $cv->refresh()->tailored_cv_raw;
+
+        // Sentence 1 has a fact (Laravel): only the phrase goes. Sentence 2 has no fact: dropped.
+        $this->assertSame('Build Laravel applications.', $raw['tailored_cv']['summary']);
+        $this->assertSame([], $raw['warnings']);
+
+        $this->assertSame(['removed_phrase', 'removed_sentence'], array_column($raw['meta']['sanitized'], 'action'));
+        $this->assertSame('proven ability', $raw['meta']['sanitized'][0]['phrase']);
+        $this->assertSame('Build Laravel applications.', $raw['meta']['sanitized'][0]['after']);
+    }
+
+    public function test_sanitizer_leaves_clean_summaries_untouched(): void
+    {
+        $out = $this->cvOutput('Informatics graduate who built Laravel applications.', 'Implemented unit tests for the parsing logic.');
+        Http::fake(['generativelanguage.googleapis.com/*' => Http::response($this->geminiReply($out))]);
+
+        $cv = $this->newSession();
+        app(TailoringEngine::class)->generate($cv);
+        $raw = $cv->refresh()->tailored_cv_raw;
+
+        $this->assertSame('Informatics graduate who built Laravel applications.', $raw['tailored_cv']['summary']);
+        $this->assertArrayNotHasKey('sanitized', $raw['meta']);
+    }
+
+    public function test_rejection_reason_not_better_when_generic_count_gets_worse(): void
+    {
+        // before: React + Vue = 2 tech issues (score 4). after: 1 generic (score 3 <= 4) but generic count rose 0 -> 1.
+        $first = $this->cvOutput('Informatics graduate who built React and Vue applications.', 'Implemented unit tests for the parsing logic.');
+        $retry = $this->cvOutput('Informatics graduate who is a team player.', 'Implemented unit tests for the parsing logic.');
+
+        Http::fake([
+            'generativelanguage.googleapis.com/*' => Http::sequence()
+                ->push($this->geminiReply($first))
+                ->push($this->geminiReply($retry)),
+        ]);
+
+        $cv = $this->newSession();
+        app(TailoringEngine::class)->generate($cv);
+        $raw = $cv->refresh()->tailored_cv_raw;
+        $meta = $raw['meta']['faithfulness_retry'];
+
+        $this->assertFalse($meta['applied']);
+        $this->assertSame('not_better', $meta['reason']);
+        $this->assertSame(4, $meta['skor_before']);
+        $this->assertSame(4, $meta['skor_after']);
+        $this->assertSame(3, $meta['skor_after_rejected']);
+        $this->assertStringContainsString('React', $raw['tailored_cv']['summary']);
+    }
+
+    public function test_rejection_reasons_api_error_invalid_json_and_invalid_ids_are_recorded(): void
+    {
+        $first = $this->cvOutput('Informatics graduate who built React applications.', 'Implemented unit tests for the parsing logic.');
+
+        $badIds = $this->cvOutput('Informatics graduate.', 'Implemented unit tests for the parsing logic.');
+        $badIds['tailored_cv']['projects'][0]['bullet_points'][0]['source_bullet_id'] = '9999';
+
+        $scenarios = [
+            'api_error' => [['error' => 'bad request'], 400],
+            'invalid_json' => [$this->geminiReplyRaw('definitely not json'), 200],
+            'invalid_ids' => [$this->geminiReply($badIds), 200],
+        ];
+
+        // One fake for the whole test (a later Http::fake would not override the first stub): pairs of first + retry.
+        $sequence = Http::sequence();
+        foreach ($scenarios as [$body, $status]) {
+            $sequence->push($this->geminiReply($first))->push($body, $status);
+        }
+        Http::fake(['generativelanguage.googleapis.com/*' => $sequence]);
+
+        foreach (array_keys($scenarios) as $expectedReason) {
+            $cv = $this->newSession();
+            app(TailoringEngine::class)->generate($cv);
+            $meta = $cv->refresh()->tailored_cv_raw['meta']['faithfulness_retry'];
+
+            $this->assertFalse($meta['applied'], $expectedReason);
+            $this->assertSame($expectedReason, $meta['reason']);
+            $this->assertSame($meta['skor_before'], $meta['skor_after']);
+        }
     }
 }
