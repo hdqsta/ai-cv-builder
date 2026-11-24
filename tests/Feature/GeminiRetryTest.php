@@ -77,6 +77,33 @@ class GeminiRetryTest extends TestCase
         Http::assertSentCount(5); // 4 attempts on the primary + 1 on the backup
     }
 
+    public function test_fallback_model_is_stored_in_meta_and_shown_on_review(): void
+    {
+        Sleep::fake();
+        $payload = ['headline' => 'Dev', 'gaps' => [], 'suggestions' => [], 'tailored_cv' => [
+            'summary' => 'Lulusan D3 yang membangun aplikasi Laravel.', 'experiences' => [], 'education' => [],
+            'skills_highlighted' => [], 'projects' => [],
+        ], 'meta' => ['model_used' => 'gemini-model']];
+        Http::fake([
+            'generativelanguage.googleapis.com/v1beta/models/gemini-primary:*' => $this->busy(),
+            'generativelanguage.googleapis.com/v1beta/models/gemini-backup:*' => Http::response($this->ok(json_encode($payload))),
+        ]);
+        $this->client(['gemini-backup']);
+        config(['services.gemini.key' => 'real-key']);
+
+        $cv = GeneratedCv::create(['job_description' => 'JD', 'target_position' => 'Dev', 'ai_model' => 'gemini-primary', 'status' => CvStatus::Pending]);
+        app(TailoringEngine::class)->generate($cv);
+
+        $meta = $cv->refresh()->tailored_cv_raw['meta'];
+        $this->assertSame('gemini-backup', $meta['model_used']); // not the placeholder echoed by the AI
+        $this->assertSame(['from' => 'gemini-primary', 'reason' => '503'], $meta['model_fallback']);
+        $this->assertSame('gemini-primary', $cv->ai_model); // the user's choice is kept for the next run
+
+        $this->get(route('tailoring.review', $cv))->assertOk()
+            ->assertSee('gemini-backup')
+            ->assertSee('(fallback dari gemini-primary karena 503)');
+    }
+
     public function test_400_does_not_fall_back(): void
     {
         Http::fake(['generativelanguage.googleapis.com/*' => Http::response(['error' => ['code' => 400]], 400)]);

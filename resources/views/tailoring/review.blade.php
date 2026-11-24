@@ -416,6 +416,17 @@
             $headline = $generatedCv->target_position ?: ($rawPayload['headline'] ?? ($rawPayload['tailored_cv']['headline'] ?? ''));
         @endphp
 
+        {{-- Model that actually produced this result (may differ from the chosen one after a fallback) --}}
+        @php $modelMeta = $rawPayload['meta'] ?? []; @endphp
+        @if (!empty($modelMeta['model_used']))
+            <p class="text-[11px] text-slate-400" data-model-used>
+                Model: <span class="font-semibold text-slate-200">{{ $modelMeta['model_used'] }}</span>
+                @if (!empty($modelMeta['model_fallback']['from']))
+                    <span class="text-amber-300">(fallback dari {{ $modelMeta['model_fallback']['from'] }} karena {{ $modelMeta['model_fallback']['reason'] ?? 'error' }})</span>
+                @endif
+            </p>
+        @endif
+
         {{-- Deterministic Faithfulness Warnings Banner --}}
         @if (!empty($warnings))
             <div class="glass-panel p-5 rounded-2xl border border-amber-500/40 bg-amber-950/20 space-y-2">
@@ -960,6 +971,9 @@
                 @if (!empty($atsScore['meta']['model_used']))
                     <p class="relative text-[10px] text-slate-500 text-right">
                         Model: {{ $atsScore['meta']['model_used'] }}
+                        @if (!empty($atsScore['meta']['model_fallback']['from']))
+                            (fallback dari {{ $atsScore['meta']['model_fallback']['from'] }} karena {{ $atsScore['meta']['model_fallback']['reason'] ?? 'error' }})
+                        @endif
                         @if (!empty($atsScore['meta']['generated_at']))
                             &middot; {{ \Carbon\Carbon::parse($atsScore['meta']['generated_at'])->format('Y-m-d H:i') }}
                         @endif
