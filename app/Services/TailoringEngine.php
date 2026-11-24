@@ -9,6 +9,8 @@ use Illuminate\Support\Facades\Http;
 
 class TailoringEngine
 {
+    public const OPS_MAX_PROJECTS = 2;
+
     public function __construct(
         protected MasterProfileFormatter $formatter
     ) {}
@@ -127,6 +129,10 @@ class TailoringEngine
         $tense = $this->normalizeBulletTense($decoded);
         $decoded = $tense['decoded'];
 
+        // 3.8. Ops track: keep at most OPS_MAX_PROJECTS projects, in the AI's relevance order.
+        $capped = $this->capProjectsForTrack($generatedCv->track, $decoded);
+        $decoded = $capped['decoded'];
+
         $warnings = $this->checkFaithfulness($masterProfile, $decoded, $outputLanguage);
         $decoded['warnings'] = $warnings;
 
@@ -151,6 +157,13 @@ class TailoringEngine
         }
         if ($tense['changes'] !== []) {
             $decoded['meta']['tense_normalized'] = $tense['changes'];
+        }
+        if ($capped['dropped'] !== []) {
+            $decoded['meta']['projects_capped'] = $capped['dropped'];
+            $decoded['warnings'] = array_values(array_unique(array_merge(
+                $decoded['warnings'],
+                $this->projectsMetaWarnings($decoded['meta'], $decoded['tailored_cv'] ?? [])
+            )));
         }
 
         // 4. Save successful tailored CV raw output
@@ -608,6 +621,14 @@ class TailoringEngine
             }
         }
 
+        $capped = $this->capProjectsForTrack($generatedCv->track, ['tailored_cv' => ['projects' => $merged]]);
+        $merged = $capped['decoded']['tailored_cv']['projects'];
+        if ($capped['dropped'] !== []) {
+            $raw = $generatedCv->tailored_cv_raw ?? [];
+            $raw['meta']['projects_capped'] = $capped['dropped'];
+            $generatedCv->tailored_cv_raw = $raw;
+        }
+
         $final = $generatedCv->tailored_cv_final;
 
         if (!empty($final['tailored_cv'])) {
@@ -680,6 +701,14 @@ class TailoringEngine
                 : "hasil AI tidak valid ({$reason})";
 
             $warnings[] = "Proyek {$name} belum diterjemahkan karena {$why}; teks Master Profile dipertahankan apa adanya. Klik \"Tailor Ulang Key Projects\" untuk mencoba lagi.";
+        }
+
+        $cappedNames = array_column(array_filter(
+            (array) ($meta['projects_capped'] ?? []),
+            fn ($p) => !in_array((string) ($p['source_id'] ?? ''), $present, true)
+        ), 'name');
+        if ($cappedNames !== []) {
+            $warnings[] = 'Track ops: maksimal ' . self::OPS_MAX_PROJECTS . ' proyek, jadi proyek berikut dipangkas otomatis: ' . implode(', ', $cappedNames) . '.';
         }
 
         foreach ($meta['projects_sanitized'] ?? [] as $entry) {
@@ -1028,6 +1057,29 @@ PROMPT;
     }
 
     /**
+     * Ops track keeps at most OPS_MAX_PROJECTS projects, in the AI's (relevance) order.
+     * Dev track is never touched (its limit stays prompt-only).
+     *
+     * @return array{decoded: array, dropped: array<int, array{source_id: string, name: string}>}
+     */
+    protected function capProjectsForTrack(?string $track, array $decoded): array
+    {
+        $projects = array_values((array) ($decoded['tailored_cv']['projects'] ?? []));
+
+        if ($track !== 'ops' || count($projects) <= self::OPS_MAX_PROJECTS) {
+            return ['decoded' => $decoded, 'dropped' => []];
+        }
+
+        $decoded['tailored_cv']['projects'] = array_slice($projects, 0, self::OPS_MAX_PROJECTS);
+        $dropped = array_map(
+            fn ($p) => ['source_id' => (string) ($p['source_id'] ?? ''), 'name' => (string) ($p['name'] ?? '')],
+            array_slice($projects, self::OPS_MAX_PROJECTS)
+        );
+
+        return ['decoded' => $decoded, 'dropped' => $dropped];
+    }
+
+    /**
      * Extra rule block for the 'ops' track (technical non-dev roles). Never used for 'dev',
      * so the dev prompt stays byte-identical. Starts and ends with a newline.
      */
@@ -1246,6 +1298,13 @@ OPS;
                 'custom_instructions' => $customInstructions !== '' ? $customInstructions : null,
             ]
         ];
+
+        $capped = $this->capProjectsForTrack($generatedCv->track, $mockOutput);
+        $mockOutput = $capped['decoded'];
+        if ($capped['dropped'] !== []) {
+            $mockOutput['meta']['projects_capped'] = $capped['dropped'];
+            $mockOutput['warnings'] = $this->projectsMetaWarnings($mockOutput['meta'], $mockOutput['tailored_cv']);
+        }
 
         $generatedCv->tailored_cv_raw = $mockOutput;
         $generatedCv->is_mock = true;
