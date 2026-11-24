@@ -121,7 +121,7 @@
 
             {{-- promote to tailoring button (only for instant check, completed state, NOT raw pdf upload) --}}
             @if ($generatedCv->is_instant_check && empty($generatedCv->raw_cv_text) && $generatedCv->status->value === 'completed')
-                <form action="{{ route('tailoring.promote', $generatedCv) }}" method="POST">
+                <form action="{{ route('tailoring.promote', $generatedCv) }}" method="POST" data-busy-form>
                     @csrf
                     <button type="submit" class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 hover:from-indigo-500 hover:to-pink-500 text-white font-bold text-xs shadow-lg shadow-indigo-950/40 border border-indigo-400/30 transition-all hover:scale-[1.02]">
                         <svg class="w-4 h-4 text-indigo-200" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -167,7 +167,7 @@
             @endif
 
             @if (in_array($generatedCv->status->value, ['pending', 'failed']) && $isTailoringStageFailed)
-                <form action="{{ route('tailoring.generate', $generatedCv) }}" method="POST" id="generate-form">
+                <form action="{{ route('tailoring.generate', $generatedCv) }}" method="POST" data-busy-form id="generate-form">
                     @csrf
                     <button type="submit" id="generate-btn" class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 hover:from-indigo-500 hover:to-pink-500 text-white font-semibold text-xs shadow-xl shadow-indigo-600/30 border border-indigo-400/30 transition-all hover:scale-[1.02]">
                         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -242,7 +242,7 @@
                         Klik tombol di bawah untuk memproses Master Profile Anda dengan Job Description di atas menggunakan AI Gemini.
                     </p>
                 </div>
-                <form action="{{ route('tailoring.generate', $generatedCv) }}" method="POST">
+                <form action="{{ route('tailoring.generate', $generatedCv) }}" method="POST" data-busy-form>
                     @csrf
                     <button type="submit" class="px-8 py-3.5 rounded-xl bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 hover:from-indigo-500 hover:to-pink-500 text-white font-bold text-sm shadow-xl shadow-indigo-600/30 border border-indigo-400/30 transition-all hover:scale-[1.02]">
                         Mulai AI Tailoring Now &rarr;
@@ -297,7 +297,7 @@
                     </form>
                 @else
                     {{-- Gagal sebelum final tersimpan → regenerate dari awal --}}
-                    <form action="{{ route('tailoring.generate', $generatedCv) }}" method="POST">
+                    <form action="{{ route('tailoring.generate', $generatedCv) }}" method="POST" data-busy-form>
                         @csrf
                         <button type="submit" class="px-6 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-semibold text-xs transition-colors shadow-lg shadow-rose-950/40">
                             Coba Lagi (Re-generate)
@@ -969,4 +969,41 @@
         @endif
     @endif
 </div>
+
+{{-- AI tailoring runs inside the request (up to ~3 min): show progress and ignore repeat clicks.
+     Plain form submit still works without JS; the guard resets on back/forward (pageshow). --}}
+<script>
+    (function () {
+        var forms = document.querySelectorAll('form[data-busy-form]');
+
+        function reset() {
+            forms.forEach(function (form) {
+                delete form.dataset.busy;
+                form.querySelectorAll('button[type="submit"]').forEach(function (btn) {
+                    btn.removeAttribute('aria-disabled');
+                    btn.classList.remove('opacity-60', 'cursor-wait');
+                    if (btn.dataset.idleHtml) btn.innerHTML = btn.dataset.idleHtml;
+                });
+            });
+        }
+
+        forms.forEach(function (form) {
+            form.addEventListener('submit', function (event) {
+                if (form.dataset.busy) {
+                    event.preventDefault(); // already submitted: the server is still working
+                    return;
+                }
+                form.dataset.busy = '1';
+                form.querySelectorAll('button[type="submit"]').forEach(function (btn) {
+                    btn.dataset.idleHtml = btn.innerHTML;
+                    btn.setAttribute('aria-disabled', 'true');
+                    btn.classList.add('opacity-60', 'cursor-wait');
+                    btn.textContent = 'AI sedang memproses… (1–3 menit, jangan klik ulang)';
+                });
+            });
+        });
+
+        window.addEventListener('pageshow', reset);
+    })();
+</script>
 @endsection

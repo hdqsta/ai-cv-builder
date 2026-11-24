@@ -174,4 +174,45 @@ class CvTrackFixesTest extends TestCase
         $master['skills'][] = ['name' => 'Computer Networking'];
         $this->assertSame([], $method->invoke($engine, $master, ['summary' => 'Paham jaringan; memakai Slack untuk translation.']));
     }
+
+    // ---- 4. "Mulai AI Tailoring Now" button --------------------------------
+
+    public function test_start_button_is_a_plain_post_form_without_disabled_state(): void
+    {
+        $cv = $this->makeSession('ops');
+        $html = $this->get(route('tailoring.review', $cv))->assertOk()->getContent();
+
+        $this->assertSame(1, preg_match(
+            '#<form action="' . preg_quote(route('tailoring.generate', $cv), '#') . '" method="POST" data-busy-form>\s*<input type="hidden" name="_token"[^>]*>\s*<button type="submit"([^>]*)>\s*Mulai AI Tailoring Now#',
+            $html,
+            $m
+        ), 'start button must be a normal submit inside a CSRF POST form');
+        $this->assertStringNotContainsString('disabled', $m[1]);
+        $this->assertStringContainsString("addEventListener('pageshow', reset)", $html);
+    }
+
+    public function test_repeat_generate_while_a_run_is_in_flight_does_not_call_the_ai_again(): void
+    {
+        config(['services.gemini.key' => 'mock']);
+        $cv = $this->makeSession('ops', ['status' => CvStatus::Tailoring]);
+
+        $this->post(route('tailoring.generate', $cv))
+            ->assertRedirect(route('tailoring.review', $cv))
+            ->assertSessionHas('error');
+        $this->assertSame(CvStatus::Tailoring, $cv->refresh()->status);
+        $this->assertNull($cv->tailored_cv_raw);
+
+        $this->post(route('tailoring.promote', $cv))->assertSessionHas('error');
+        $this->assertSame(CvStatus::Tailoring, $cv->refresh()->status);
+    }
+
+    public function test_stale_tailoring_status_can_be_retried(): void
+    {
+        config(['services.gemini.key' => 'mock']);
+        $cv = $this->makeSession('ops', ['status' => CvStatus::Tailoring]);
+        GeneratedCv::whereKey($cv->id)->update(['updated_at' => now()->subMinutes(10)]); // crashed run
+
+        $this->post(route('tailoring.generate', $cv))->assertRedirect(route('tailoring.review', $cv));
+        $this->assertSame(CvStatus::Review, $cv->refresh()->status);
+    }
 }

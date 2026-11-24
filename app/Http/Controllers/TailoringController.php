@@ -79,9 +79,31 @@ class TailoringController extends Controller
      */
     public function generate(GeneratedCv $generatedCv): RedirectResponse
     {
+        if ($this->tailoringInFlight($generatedCv)) {
+            return $this->tailoringInFlightResponse($generatedCv);
+        }
+
         $this->tailoringEngine->generate($generatedCv);
 
         return redirect()->route('tailoring.review', $generatedCv);
+    }
+
+    /**
+     * A tailoring run that started less than 4 minutes ago is still in flight (the engine's
+     * time limit is 180s). A repeated click must not start a second Gemini call; an older
+     * 'tailoring' status is a crashed run and may be retried.
+     */
+    protected function tailoringInFlight(GeneratedCv $generatedCv): bool
+    {
+        return $generatedCv->status === CvStatus::Tailoring
+            && $generatedCv->updated_at !== null
+            && $generatedCv->updated_at->gt(now()->subMinutes(4));
+    }
+
+    protected function tailoringInFlightResponse(GeneratedCv $generatedCv): RedirectResponse
+    {
+        return redirect()->route('tailoring.review', $generatedCv)
+            ->with('error', 'AI masih memproses sesi ini (1-3 menit). Tunggu sebentar lalu muat ulang halaman ini; tidak perlu klik ulang.');
     }
 
     /**
@@ -309,6 +331,10 @@ class TailoringController extends Controller
      */
     public function promoteToTailoring(GeneratedCv $generatedCv): RedirectResponse
     {
+        if ($this->tailoringInFlight($generatedCv)) {
+            return $this->tailoringInFlightResponse($generatedCv);
+        }
+
         // 1. Promote to normal tailoring mode
         $generatedCv->is_instant_check = false;
         $generatedCv->status = CvStatus::Pending;
