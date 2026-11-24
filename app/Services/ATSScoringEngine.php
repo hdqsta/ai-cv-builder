@@ -55,7 +55,7 @@ class ATSScoringEngine
             $tailoredCvData = $generatedCv->raw_cv_text;
         } else {
             if ($generatedCv->is_instant_check) {
-                $payload = $this->formatter->toScoringPayloadFromMaster();
+                $payload = $this->formatter->toScoringPayloadFromMaster($generatedCv->track);
             } else {
                 $payload = $this->formatter->toScoringPayload($generatedCv->tailored_cv_final);
             }

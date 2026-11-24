@@ -16,6 +16,8 @@ class Experience extends Model
         'ops' => 'Ops/Support saja',
     ];
 
+    protected $attributes = ['track' => 'all'];
+
     protected $fillable = [
         'track',
         'company',

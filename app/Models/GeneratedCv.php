@@ -31,6 +31,9 @@ class GeneratedCv extends Model
         'ops' => 'Ops/Support (IT support, NOC, implementation, QA, admin CRM)',
     ];
 
+    // Mirrors the DB default so a fresh, unsaved model already has its track.
+    protected $attributes = ['track' => 'dev'];
+
     protected $fillable = [
         'track',
         'job_description',

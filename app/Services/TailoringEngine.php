@@ -28,7 +28,7 @@ class TailoringEngine
         $generatedCv->status = CvStatus::Tailoring;
         $generatedCv->save();
 
-        $payload = $this->formatter->toTailoringPayload();
+        $payload = $this->formatter->toTailoringPayload($generatedCv->track);
         $masterProfile = $payload['master_profile'];
         $jobDescription = $generatedCv->job_description;
 
@@ -197,7 +197,7 @@ class TailoringEngine
             ?? config('services.gemini.model', 'gemini-3.1-flash-lite');
 
         $prompt = $this->buildProjectTailoringPrompt($masterProjects, (string) $generatedCv->job_description, $outputLanguage);
-        $masterProfile = $this->formatter->toTailoringPayload()['master_profile'];
+        $masterProfile = $this->formatter->toTailoringPayload($generatedCv->track)['master_profile'];
 
         $call = $this->callGemini($prompt, $model, (string) $apiKey);
         if ($call['error'] !== null || empty($call['text'])) {
@@ -573,7 +573,7 @@ class TailoringEngine
             return false;
         }
 
-        $masterProjects = collect($this->formatter->toTailoringPayload()['master_profile']['projects'] ?? [])
+        $masterProjects = collect($this->formatter->toTailoringPayload($generatedCv->track)['master_profile']['projects'] ?? [])
             ->filter(fn ($project) => in_array((string) ($project['id'] ?? ''), $sourceIds, true))
             ->values()
             ->all();
@@ -641,7 +641,7 @@ class TailoringEngine
             return [];
         }
 
-        $masterProfile = $this->formatter->toTailoringPayload()['master_profile'];
+        $masterProfile = $this->formatter->toTailoringPayload($generatedCv->track)['master_profile'];
         $raw['warnings'] = array_values(array_unique(array_merge(
             $this->checkFaithfulness(
                 $masterProfile,

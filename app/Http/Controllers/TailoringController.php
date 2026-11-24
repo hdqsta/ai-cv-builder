@@ -142,7 +142,7 @@ class TailoringController extends Controller
         // If instant check, also pass master profile formatted details
         $masterProfile = null;
         if ($generatedCv->is_instant_check) {
-            $masterProfile = $this->formatter->toScoringPayloadFromMaster()['tailored_cv_data'];
+            $masterProfile = $this->formatter->toScoringPayloadFromMaster($generatedCv->track)['tailored_cv_data'];
         }
 
         // Master Profile projects feed the "reselect project" picker on the review form.
@@ -397,7 +397,7 @@ class TailoringController extends Controller
     protected function resolveTailoredCvData(GeneratedCv $generatedCv, ?Profile $profile): array
     {
         if ($generatedCv->is_instant_check) {
-            $experiences = Experience::with('bulletPoints')->get();
+            $experiences = Experience::forTrack($generatedCv->track)->with('bulletPoints')->get();
             $education = Education::all();
             $skills = Skill::all();
             $projects = Project::with('bulletPoints')->get();
