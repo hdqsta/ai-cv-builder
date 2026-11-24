@@ -71,7 +71,8 @@ class CvTrackTest extends TestCase
 
     public function test_dev_prompt_is_byte_identical_to_pre_track_prompt(): void
     {
-        // Fixtures were generated from the TailoringEngine before the track feature (commit 601b8d6).
+        // Fixtures were generated from the TailoringEngine before the track feature (commit 601b8d6),
+        // then regenerated once to add the rule-11 "TRACEABLE CLAIMS ONLY" line (applies to both tracks).
         foreach (['id', 'en'] as $lang) {
             foreach (['plain' => '', 'custom' => 'Tambahkan semangat belajar'] as $tag => $custom) {
                 $expected = file_get_contents(base_path("tests/fixtures/dev_prompt_{$lang}_{$tag}.txt"));

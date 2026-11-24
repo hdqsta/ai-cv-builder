@@ -38,7 +38,8 @@ class CvTrackFixesTest extends TestCase
 
         foreach (['SIMONA', 'Prebilling', 'DocSort'] as $name) {
             $project = Project::create(['name' => $name, 'tech_stack' => ['Laravel']]);
-            $project->bulletPoints()->create(['content' => "Membangun sistem {$name} berbasis Laravel.", 'order' => 0]);
+            $extra = $name === 'DocSort' ? ' dengan antrean pemrosesan multi-worker' : '';
+            $project->bulletPoints()->create(['content' => "Membangun sistem {$name} berbasis Laravel{$extra}.", 'order' => 0]);
             $this->projects[] = $project->load('bulletPoints');
         }
     }
@@ -124,5 +125,53 @@ class CvTrackFixesTest extends TestCase
         $cv->refresh();
         $this->assertCount(2, $cv->tailored_cv_final['tailored_cv']['projects']);
         $this->assertNotEmpty(array_filter($cv->tailored_cv_raw['warnings'], fn ($w) => str_contains($w, 'DocSort')));
+    }
+
+    // ---- 3. summary competence claims -------------------------------------
+
+    private const QUEUE_SUMMARY = 'Lulusan D3 Manajemen Informatika dengan pengalaman pelaporan status real-time dan manajemen antrean kerja.';
+
+    private function summaryClaimWarnings(GeneratedCv $cv): array
+    {
+        return array_values(array_filter($cv->refresh()->tailored_cv_raw['warnings'], fn ($w) => str_starts_with($w, 'Summary memuat kompetensi')));
+    }
+
+    public function test_summary_competence_only_backed_by_a_dropped_project_is_warned_not_blocked(): void
+    {
+        // Session #66 shape: "antrean" exists only in DocSort, which is not in the CV.
+        $this->fakeGemini($this->aiPayload(self::QUEUE_SUMMARY));
+        $cv = $this->makeSession('ops');
+
+        app(TailoringEngine::class)->generate($cv);
+
+        $this->assertSame(CvStatus::Review, $cv->refresh()->status);
+        $this->assertCount(1, $this->summaryClaimWarnings($cv));
+        $this->assertStringContainsString('"antrean"', $this->summaryClaimWarnings($cv)[0]);
+        Http::assertSentCount(1); // warning only: no correction retry
+    }
+
+    public function test_summary_competence_backed_by_a_used_project_is_not_warned(): void
+    {
+        $this->experience->update(['track' => 'all']);
+        $this->fakeGemini($this->aiPayload(self::QUEUE_SUMMARY)); // dev keeps DocSort in the CV
+        $cv = $this->makeSession('dev');
+
+        app(TailoringEngine::class)->generate($cv);
+
+        $this->assertSame([], $this->summaryClaimWarnings($cv));
+    }
+
+    public function test_summary_competence_absent_from_master_is_warned_with_synonyms(): void
+    {
+        $engine = app(TailoringEngine::class);
+        $method = new \ReflectionMethod($engine, 'unsupportedSummaryCompetences');
+        $master = ['skills' => [['name' => 'MySQL']], 'experiences' => [], 'projects' => [], 'education' => []];
+
+        $terms = $method->invoke($engine, $master, ['summary' => 'Berpengalaman troubleshooting jaringan, helpdesk, dan SLA.']);
+        $this->assertSame(['troubleshooting', 'jaringan', 'helpdesk', 'sla'], $terms);
+
+        // synonyms count as evidence; word boundaries avoid hits like "slack" or "translation"
+        $master['skills'][] = ['name' => 'Computer Networking'];
+        $this->assertSame([], $method->invoke($engine, $master, ['summary' => 'Paham jaringan; memakai Slack untuk translation.']));
     }
 }

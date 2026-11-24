@@ -955,6 +955,7 @@ STRICT HARD CONSTRAINTS (CRITICAL - DO NOT VIOLATE):
    - STRICTLY FORBIDDEN generic filler (no evidence = no sentence): "highly motivated", "strong passion" / "passionate", "proven track record", "proven ability", "high aptitude", "rapidly mastering", "adapting to complex", "dynamic team", "hard-working", "quick learner", "fast learner", "self-motivated", "team player", "goal-getter", "dedicated professional", "detail-oriented" as a standalone claim, "excellent communication skills", "strong problem-solving skills", "cutting-edge", "seeking opportunities", "eager to contribute". Every sentence in `summary` MUST carry a verifiable fact from the Master Profile.
    - NEVER claim a technology, framework, or platform that is not present in `master_profile.skills` / `master_profile.projects`. Do NOT write "modern JavaScript frameworks", "React", "Next.js", "Vue", "Node.js", "TypeScript", "Kubernetes", "AWS", etc. unless that exact capability is listed in the Master Profile.
    - Keep `summary` to 3-4 sentences maximum.
+   - TRACEABLE CLAIMS ONLY: every competence or claim in `summary` MUST be traceable to a specific bullet, project, or skill in the Master Profile. NEVER infer a new competence by combining several facts (e.g. a technical processing queue inside one project does NOT make "work queue management" a competence).
    - Attitude/motivation sentences are allowed ONLY when the user's additional instruction explicitly asks for them (e.g. desire to learn new things). Even then: one short concrete clause, never the opening sentence, and never as a substitute for evidence.
    - NEVER add a learning/training claim (e.g. "currently learning Python and PostgreSQL") unless it is explicitly recorded in the Master Profile.
 12. SKILLS ORDERING:
@@ -1773,6 +1774,64 @@ OPS;
     }
 
     /**
+     * Competence terms checked in the summary. Each group is synonyms (lowercase): the summary
+     * is flagged when it uses one of them but none appears in the evidence text. Add groups here.
+     *
+     * @return array<int, array<int, string>>
+     */
+    protected function summaryCompetenceTerms(): array
+    {
+        return [
+            ['antrean', 'antrian', 'queue'],
+            ['troubleshooting', 'troubleshoot'],
+            ['jaringan', 'network', 'networking'],
+            ['hardware', 'perangkat keras'],
+            ['helpdesk', 'help desk', 'service desk'],
+            ['ticketing', 'tiket', 'ticket'],
+            ['sla', 'service level agreement'],
+        ];
+    }
+
+    /**
+     * Summary competence terms without evidence. Evidence = master text of the experiences and
+     * projects this CV actually uses (by source_id) + all skills + education; when the CV cites
+     * no source ids, the whole master profile is used.
+     *
+     * @return array<int, string> The summary terms that were found unsupported.
+     */
+    protected function unsupportedSummaryCompetences(array $masterProfile, array $tailored): array
+    {
+        $summary = mb_strtolower((string) ($tailored['summary'] ?? ''));
+        if ($summary === '') {
+            return [];
+        }
+
+        $evidence = ['skills' => $masterProfile['skills'] ?? [], 'education' => $masterProfile['education'] ?? []];
+        $citesSources = false;
+        foreach (['experiences', 'projects'] as $section) {
+            $used = array_map(fn ($e) => (string) ($e['source_id'] ?? ''), (array) ($tailored[$section] ?? []));
+            $citesSources = $citesSources || array_filter($used) !== [];
+            $evidence[$section] = array_values(array_filter(
+                $masterProfile[$section] ?? [],
+                fn ($e) => in_array((string) ($e['id'] ?? ''), $used, true)
+            ));
+        }
+        $evidenceText = mb_strtolower(json_encode($citesSources ? $evidence : $masterProfile, JSON_UNESCAPED_UNICODE));
+
+        $has = fn (string $text, string $term) => preg_match('/(?<![\p{L}\p{N}])' . preg_quote($term, '/') . 's?(?![\p{L}\p{N}])/u', $text) === 1;
+
+        $unsupported = [];
+        foreach ($this->summaryCompetenceTerms() as $group) {
+            $used = array_values(array_filter($group, fn ($term) => $has($summary, $term)));
+            if ($used !== [] && !array_filter($group, fn ($term) => $has($evidenceText, $term))) {
+                $unsupported[] = $used[0];
+            }
+        }
+
+        return $unsupported;
+    }
+
+    /**
      * Filler phrases checked in the summary only (lowercase) => warning message.
      * Kept separate from genericPhrases(): the deterministic sanitizer does not rewrite these,
      * they are fixed by the correction retry or left as a visible warning.
@@ -1943,6 +2002,10 @@ OPS;
             }
             foreach ($this->unsupportedSummarySkillClaims($masterProfile, $summaryText) as [$claim, $term]) {
                 $add('overclaim', "Klaim \"{$claim} {$term}\" di summary: '{$term}' tidak ada di skills / tech_stack Master Profile. Hapus atau ganti dengan keahlian yang tercatat.", 'summary', $term);
+            }
+            // Warning only (type not retryable): competence words with no evidence in the CV's sources.
+            foreach ($this->unsupportedSummaryCompetences($masterProfile, $tailored) as $term) {
+                $add('summary_claim', "Summary memuat kompetensi \"{$term}\" yang tidak muncul di pengalaman, proyek, atau skill yang dipakai CV ini. Pastikan ada buktinya di Master Profile, atau hapus dari summary.", 'summary', $term);
             }
         }
 
