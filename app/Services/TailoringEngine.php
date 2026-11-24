@@ -47,7 +47,7 @@ class TailoringEngine
 
         $outputLanguage = $generatedCv->output_language ?? 'id';
         $customInstructions = trim((string) ($generatedCv->custom_instructions ?? ''));
-        $prompt = $this->buildSystemPrompt($masterProfile, $jobDescription, $outputLanguage, $customInstructions);
+        $prompt = $this->buildSystemPrompt($masterProfile, $jobDescription, $outputLanguage, $customInstructions, (string) $generatedCv->track);
 
         $call = $this->callGemini($prompt, $model, (string) $apiKey);
         if ($call['error'] !== null) {
@@ -840,12 +840,14 @@ PROMPT;
      * @param string $jobDescription      Raw target Job Description text.
      * @param string $outputLanguage      'id' or 'en'.
      * @param string $customInstructions  Optional extra instruction from the user ("prompt tambahan").
+     * @param string $track               Session CV track: 'dev' (prompt unchanged) or 'ops' (adds rule 17).
      */
     protected function buildSystemPrompt(
         array $masterProfile,
         string $jobDescription,
         string $outputLanguage = 'id',
-        string $customInstructions = ''
+        string $customInstructions = '',
+        string $track = 'dev'
     ): string {
         $masterProfileJson = json_encode($masterProfile, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
@@ -879,6 +881,8 @@ HOW TO APPLY IT:
 - Every `source_id` / `source_bullet_id` must stay exactly as in the Master Profile, and job titles must stay unchanged.
 INSTRUCTION;
         }
+
+        $opsSection = $track === 'ops' ? $this->buildOpsTrackSection($outputLanguage) : '';
 
         return <<<PROMPT
 You are an expert ATS CV Tailoring Engine. Your job is to highlight and optimize a candidate's Master Profile to align with a target Job Description WITHOUT ANY FABRICATION.
@@ -949,7 +953,7 @@ STRICT HARD CONSTRAINTS (CRITICAL - DO NOT VIOLATE):
 16. PAST TENSE FOR FINISHED WORK:
    - Every bullet of a project and of an experience that has an `end_date` describes finished work: start it with a past-tense verb ("Built", "Developed", "Integrated", "Designed", "Implemented"), never a base form ("Build", "Develop", "Integrate"). In Bahasa Indonesia mode keep the normal active verb ("Membangun", "Mengembangkan").
    - Only an ongoing experience (`end_date` null) may use the present tense.
-
+{$opsSection}
 USER ADDITIONAL INSTRUCTIONS (apply after the hard constraints above — never at the cost of them):
 {$customInstructionsSection}
 
@@ -1021,6 +1025,33 @@ TARGET OUTPUT JSON SCHEMA:
   }
 }
 PROMPT;
+    }
+
+    /**
+     * Extra rule block for the 'ops' track (technical non-dev roles). Never used for 'dev',
+     * so the dev prompt stays byte-identical. Starts and ends with a newline.
+     */
+    protected function buildOpsTrackSection(string $outputLanguage): string
+    {
+        $evidence = $outputLanguage === 'en'
+            ? 'SOP compliance, real-time status reporting, cross-party coordination, shift work including night shifts, data accuracy, customer account management in a CRM'
+            : 'kepatuhan SOP, pelaporan status real-time, koordinasi lintas pihak, kerja shift termasuk shift malam, ketelitian data, pengelolaan akun pelanggan di CRM';
+        $langNote = $outputLanguage === 'en'
+            ? 'Write these strengths in English.'
+            : 'Write these strengths in Bahasa Indonesia.';
+
+        return <<<OPS
+
+17. OPS / SUPPORT TRACK (THIS SESSION — OVERRIDES DEV-ORIENTED RULES):
+   - This session targets a technical NON-DEVELOPER role at a tech company (IT support/helpdesk, technical support, NOC, implementation/onboarding specialist, manual QA tester, CRM/sales-ops admin).
+   - This rule REPLACES the development-role parts of rule 6 (technical strengths only in projects), rule 12 (the "for a development role" skill ordering example) and rule 13 (projects as the strongest signal, up to 3 projects). Where they conflict, follow THIS rule.
+   - WORK EXPERIENCE IS A MAIN SECTION, not filler: keep the evidence-rich bullets (the 2-3 bullet cap of rule 13 does not apply here). Highlight real, recorded evidence only: {$evidence}. {$langNote} Use only facts present in the source bullets.
+   - PROJECTS ARE SUPPORTING EVIDENCE of technical ability: include AT MOST 2 projects, choosing those closest to the JD (monitoring systems, dashboards, automation).
+   - `skills_highlighted` ORDER: tools/skills named in the JD first, then data management & tools, then relevant soft skills, web development last.
+   - `headline` examples: "IT Support", "Technical Support", "NOC Staff", "Implementation Specialist", "QA Tester", "Admin CRM". Always follow the JD's own title.
+   - ALL anti-fabrication rules (1-5, 8, 11, 15) still apply in FULL: job titles stay sacred, NEVER inject fake IT duties into non-IT experiences, JD requirements without evidence go to "gaps", NEVER invent numbers.
+
+OPS;
     }
 
     /**
