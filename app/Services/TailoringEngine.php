@@ -6,6 +6,7 @@ use App\Enums\CvStatus;
 use App\Models\GeneratedCv;
 use Exception;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Sleep;
 
 class TailoringEngine
 {
@@ -188,6 +189,8 @@ class TailoringEngine
      */
     public function tailorProjects(GeneratedCv $generatedCv, array $masterProjects): array
     {
+        set_time_limit(180);
+
         $masterProjects = array_values(array_filter($masterProjects));
 
         if ($masterProjects === []) {
@@ -1321,7 +1324,11 @@ OPS;
      */
     protected function callGemini(string $prompt, string $model, string $apiKey): array
     {
-        $maxAttempts = 3;
+        // Overload (429/5xx "high demand") spikes last minutes, so wait longer between those retries.
+        // 5+15+30 = 50s of waiting stays well inside the 180s request time limit.
+        $overloadBackoff = [5, 15, 30];
+        $maxAttempts = count($overloadBackoff) + 1;
+        $maxExceptionAttempts = 3; // a timeout can take 120s, so connection errors keep the short budget
         $attempt = 0;
         $delay = 1;
 
@@ -1349,8 +1356,7 @@ OPS;
                     if ($attempt >= $maxAttempts) {
                         return ['text' => null, 'error' => "Gemini sementara tidak tersedia (HTTP " . $response->status() . ") setelah {$maxAttempts} percobaan: " . $response->body()];
                     }
-                    sleep($delay);
-                    $delay *= 2;
+                    Sleep::sleep($overloadBackoff[$attempt - 1]);
                     continue;
                 }
 
@@ -1362,10 +1368,10 @@ OPS;
 
                 return ['text' => (string) $text, 'error' => null];
             } catch (Exception $e) {
-                if ($attempt >= $maxAttempts) {
+                if ($attempt >= $maxExceptionAttempts) {
                     return ['text' => null, 'error' => "Koneksi ke AI Gemini gagal atau timeout (60s): " . $e->getMessage()];
                 }
-                sleep($delay);
+                Sleep::sleep($delay);
                 $delay *= 2;
             }
         }
