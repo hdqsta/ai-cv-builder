@@ -63,6 +63,7 @@ class TailoringController extends Controller
             'target_position' => $validated['target_position'],
             'is_instant_check' => ($action === 'instant_check'),
             'output_language' => $outputLanguage,
+            'track' => $validated['track'] ?? 'dev',
             'ai_model' => $validated['ai_model'],
             'status' => CvStatus::Pending,
             'tailored_cv_raw' => null,
@@ -349,6 +350,7 @@ class TailoringController extends Controller
             'target_position' => ['required', 'string', 'max:255'],
             'job_description' => ['required', 'string', 'min:100'],
             'output_language' => ['required', 'string', 'in:id,en'],
+            'track' => ['sometimes', 'string', 'in:dev,ops'],
             'ai_model' => ['required', 'string', 'in:' . implode(',', array_keys(GeneratedCv::AI_MODELS))],
         ], [
             'cv_file.required' => 'File CV wajib diunggah.',
@@ -377,6 +379,7 @@ class TailoringController extends Controller
             'raw_cv_text' => $extractedText,
             'is_instant_check' => true,
             'output_language' => $request->input('output_language'),
+            'track' => $request->input('track', 'dev'),
             'ai_model' => $request->input('ai_model'),
             'status' => CvStatus::Pending,
             'tailored_cv_raw' => null,

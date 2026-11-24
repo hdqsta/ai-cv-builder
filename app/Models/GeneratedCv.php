@@ -26,7 +26,13 @@ class GeneratedCv extends Model
         ],
     ];
 
+    public const TRACKS = [
+        'dev' => 'Dev (full-stack, backend, web dev)',
+        'ops' => 'Ops/Support (IT support, NOC, implementation, QA, admin CRM)',
+    ];
+
     protected $fillable = [
+        'track',
         'job_description',
         'target_position',
         'raw_cv_text',
