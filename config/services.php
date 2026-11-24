@@ -50,6 +50,8 @@ return [
         'model' => env('GEMINI_MODEL', 'gemini-3.1-flash-lite'),
         'tailoring_model' => env('GEMINI_TAILORING_MODEL', env('GEMINI_MODEL', 'gemini-3.1-flash-lite')),
         'scoring_model' => env('GEMINI_SCORING_MODEL', env('GEMINI_MODEL', 'gemini-3.1-flash-lite')),
+        // Tried in order when the chosen model stays 503/429/timeout after its retries. Comma separated.
+        'fallback_models' => array_values(array_filter(array_map('trim', explode(',', (string) env('GEMINI_FALLBACK_MODELS', ''))))),
     ],
 
 ];

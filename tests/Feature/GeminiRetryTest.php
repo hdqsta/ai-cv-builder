@@ -2,30 +2,49 @@
 
 namespace Tests\Feature;
 
+use App\Enums\CvStatus;
+use App\Models\GeneratedCv;
+use App\Services\GeminiClient;
 use App\Services\TailoringEngine;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Sleep;
 use Tests\TestCase;
 
 class GeminiRetryTest extends TestCase
 {
-    private function callGemini(): array
-    {
-        config(['services.gemini.keys' => ['k1', 'k2', 'k3']]);
-        $engine = app(TailoringEngine::class);
+    use RefreshDatabase;
 
-        return (new \ReflectionMethod($engine, 'callGemini'))->invoke($engine, 'prompt', 'gemini-test', 'k1');
+    private function ok(string $text = '{"ok":true}'): array
+    {
+        return ['candidates' => [['content' => ['parts' => [['text' => $text]]]]], 'usageMetadata' => ['promptTokenCount' => 10]];
+    }
+
+    private function busy()
+    {
+        return Http::response(['error' => ['code' => 503, 'status' => 'UNAVAILABLE']], 503);
+    }
+
+    private function client(array $fallbacks = []): GeminiClient
+    {
+        config(['services.gemini.keys' => ['k1', 'k2', 'k3'], 'services.gemini.fallback_models' => $fallbacks]);
+
+        return app(GeminiClient::class);
     }
 
     public function test_overload_503_is_retried_with_long_backoff_then_succeeds(): void
     {
         Sleep::fake();
-        $busy = Http::response(['error' => ['code' => 503, 'status' => 'UNAVAILABLE']], 503);
         Http::fakeSequence('generativelanguage.googleapis.com/*')
-            ->pushResponse($busy)->pushResponse($busy)->pushResponse($busy)
-            ->push(['candidates' => [['content' => ['parts' => [['text' => '{"ok":true}']]]]]]);
+            ->pushResponse($this->busy())->pushResponse($this->busy())->pushResponse($this->busy())
+            ->push($this->ok());
 
-        $this->assertSame(['text' => '{"ok":true}', 'error' => null], $this->callGemini());
+        $result = $this->client()->generate('prompt', 'gemini-test');
+
+        $this->assertSame('{"ok":true}', $result['text']);
+        $this->assertSame('gemini-test', $result['model_used']);
+        $this->assertNull($result['fallback_from']);
         Sleep::assertSequence([Sleep::for(5)->seconds(), Sleep::for(15)->seconds(), Sleep::for(30)->seconds()]);
         Http::assertSentCount(4);
     }
@@ -33,12 +52,79 @@ class GeminiRetryTest extends TestCase
     public function test_persistent_503_gives_up_after_four_attempts(): void
     {
         Sleep::fake();
-        Http::fake(['generativelanguage.googleapis.com/*' => Http::response(['error' => ['code' => 503]], 503)]);
+        Http::fake(['generativelanguage.googleapis.com/*' => $this->busy()]);
 
-        $result = $this->callGemini();
+        $result = $this->client()->generate('prompt', 'gemini-test');
 
         $this->assertNull($result['text']);
         $this->assertStringContainsString('HTTP 503) setelah 4 percobaan', $result['error']);
         Http::assertSentCount(4);
+    }
+
+    public function test_503_on_primary_falls_back_to_the_next_model(): void
+    {
+        Sleep::fake();
+        Http::fake([
+            'generativelanguage.googleapis.com/v1beta/models/gemini-primary:*' => $this->busy(),
+            'generativelanguage.googleapis.com/v1beta/models/gemini-backup:*' => Http::response($this->ok()),
+        ]);
+
+        $result = $this->client(['gemini-backup'])->generate('prompt', 'gemini-primary');
+
+        $this->assertSame('gemini-backup', $result['model_used']);
+        $this->assertSame('gemini-primary', $result['fallback_from']);
+        $this->assertSame('503', $result['fallback_reason']);
+        Http::assertSentCount(5); // 4 attempts on the primary + 1 on the backup
+    }
+
+    public function test_400_does_not_fall_back(): void
+    {
+        Http::fake(['generativelanguage.googleapis.com/*' => Http::response(['error' => ['code' => 400]], 400)]);
+
+        $result = $this->client(['gemini-backup'])->generate('prompt', 'gemini-primary');
+
+        $this->assertNull($result['text']);
+        $this->assertStringContainsString('HTTP 400', $result['error']);
+        $this->assertSame(['gemini-primary'], $result['models_tried']);
+        Http::assertSentCount(1);
+    }
+
+    public function test_all_models_failing_marks_tailoring_failed_naming_every_model(): void
+    {
+        Sleep::fake();
+        Http::fake(['generativelanguage.googleapis.com/*' => $this->busy()]);
+        $this->client(['gemini-b', 'gemini-c']);
+        config(['services.gemini.key' => 'real-key']);
+
+        $cv = GeneratedCv::create(['job_description' => 'JD', 'target_position' => 'Dev', 'ai_model' => 'gemini-a', 'status' => CvStatus::Pending]);
+        app(TailoringEngine::class)->generate($cv);
+
+        $cv->refresh();
+        $this->assertSame(CvStatus::Failed, $cv->status);
+        $message = json_encode($cv->tailored_cv_raw);
+        foreach (['gemini-a', 'gemini-b', 'gemini-c'] as $model) {
+            $this->assertStringContainsString($model, $message);
+        }
+    }
+
+    public function test_only_supported_generation_config_is_sent(): void
+    {
+        Http::fake(['generativelanguage.googleapis.com/*' => Http::response($this->ok())]);
+        $client = $this->client();
+
+        $client->generate('prompt', 'gemini-3.8-flash');
+        $client->generate('prompt', 'gemini-3.5-flash-lite@low');
+
+        $configs = [];
+        Http::assertSent(function (Request $request) use (&$configs) {
+            $configs[] = [explode(':', basename(parse_url($request->url(), PHP_URL_PATH)))[0], $request['generationConfig']];
+
+            return true;
+        });
+
+        $this->assertSame([
+            ['gemini-3.8-flash', ['responseMimeType' => 'application/json']],
+            ['gemini-3.5-flash-lite', ['responseMimeType' => 'application/json', 'thinkingConfig' => ['thinkingLevel' => 'low']]],
+        ], $configs);
     }
 }

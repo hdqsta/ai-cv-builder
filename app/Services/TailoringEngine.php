@@ -6,14 +6,14 @@ use App\Enums\CvStatus;
 use App\Models\GeneratedCv;
 use Exception;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Sleep;
 
 class TailoringEngine
 {
     public const OPS_MAX_PROJECTS = 2;
 
     public function __construct(
-        protected MasterProfileFormatter $formatter
+        protected MasterProfileFormatter $formatter,
+        protected GeminiClient $gemini
     ) {}
 
     /**
@@ -150,6 +150,11 @@ class TailoringEngine
             ];
         }
         $decoded['meta']['custom_instructions'] = $customInstructions !== '' ? $customInstructions : null;
+        // The model that actually answered (the AI may echo a placeholder model_used of its own).
+        $decoded['meta']['model_used'] = $call['model_used'] ?? $model;
+        if (!empty($call['fallback_from'])) {
+            $decoded['meta']['model_fallback'] = ['from' => $call['fallback_from'], 'reason' => $call['fallback_reason']];
+        }
         if ($retryMeta !== null) {
             $decoded['meta']['faithfulness_retry'] = $retryMeta;
         }
@@ -1317,66 +1322,14 @@ OPS;
     }
 
     /**
-     * Call Gemini with key rotation + backoff. Returns ['text' => ?string, 'error' => ?string].
+     * Call Gemini through the shared client (key rotation, backoff, model fallback).
      * Never touches the GeneratedCv, so it is safe for the optional correction retry.
      *
-     * @return array{text: ?string, error: ?string}
+     * @return array{text: ?string, error: ?string, model_used: ?string, fallback_from: ?string, fallback_reason: ?string}
      */
     protected function callGemini(string $prompt, string $model, string $apiKey): array
     {
-        // Overload (429/5xx "high demand") spikes last minutes, so wait longer between those retries.
-        // 5+15+30 = 50s of waiting stays well inside the 180s request time limit.
-        $overloadBackoff = [5, 15, 30];
-        $maxAttempts = count($overloadBackoff) + 1;
-        $maxExceptionAttempts = 3; // a timeout can take 120s, so connection errors keep the short budget
-        $attempt = 0;
-        $delay = 1;
-
-        while ($attempt < $maxAttempts) {
-            $attempt++;
-
-            // Rotasi key: tiap percobaan memakai key berikutnya (bila GEMINI_API_KEY_2/_3 diisi).
-            $geminiKeys = config('services.gemini.keys') ?: [$apiKey];
-            $activeKey = $geminiKeys[($attempt - 1) % count($geminiKeys)];
-            $url = "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent?key={$activeKey}";
-
-            try {
-                $response = Http::timeout(120)
-                    ->withHeaders(['Content-Type' => 'application/json'])
-                    ->post($url, [
-                        'contents' => [
-                            ['parts' => [['text' => $prompt]]],
-                        ],
-                        'generationConfig' => [
-                            'responseMimeType' => 'application/json',
-                        ],
-                    ]);
-
-                if (in_array($response->status(), [429, 500, 502, 503, 504], true)) {
-                    if ($attempt >= $maxAttempts) {
-                        return ['text' => null, 'error' => "Gemini sementara tidak tersedia (HTTP " . $response->status() . ") setelah {$maxAttempts} percobaan: " . $response->body()];
-                    }
-                    Sleep::sleep($overloadBackoff[$attempt - 1]);
-                    continue;
-                }
-
-                if ($response->failed()) {
-                    return ['text' => null, 'error' => "Gemini API error: HTTP " . $response->status() . " - " . $response->body()];
-                }
-
-                $text = $response->json()['candidates'][0]['content']['parts'][0]['text'] ?? '';
-
-                return ['text' => (string) $text, 'error' => null];
-            } catch (Exception $e) {
-                if ($attempt >= $maxExceptionAttempts) {
-                    return ['text' => null, 'error' => "Koneksi ke AI Gemini gagal atau timeout (60s): " . $e->getMessage()];
-                }
-                Sleep::sleep($delay);
-                $delay *= 2;
-            }
-        }
-
-        return ['text' => null, 'error' => 'Gemini tidak merespons.'];
+        return $this->gemini->generate($prompt, $model);
     }
 
     /**
