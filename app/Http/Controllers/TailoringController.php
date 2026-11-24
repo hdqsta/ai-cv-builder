@@ -572,7 +572,7 @@ class TailoringController extends Controller
         $lang = $generatedCv->output_language ?? 'id';
         $targetPosition = $generatedCv->target_position ?: ($tailoredCv['headline'] ?? '');
 
-        $tempDocx = $this->docxGenerator->generate($profile, $certifications, $tailoredCv, $lang, $targetPosition);
+        $tempDocx = $this->docxGenerator->generate($profile, $certifications, $tailoredCv, $lang, $targetPosition, (string) $generatedCv->track);
 
         $candidateName = $profile->name ?? 'Candidate';
         $sanitizedName = Str::studly($candidateName);

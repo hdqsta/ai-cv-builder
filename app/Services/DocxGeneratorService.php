@@ -20,9 +20,10 @@ class DocxGeneratorService
      * @param array $tailoredCv
      * @param string $lang
      * @param string|null $targetPosition
+     * @param string $track  'ops' prints Work Experience before Key Projects.
      * @return string
      */
-    public function generate(?Profile $profile, $certifications, array $tailoredCv, string $lang = 'id', ?string $targetPosition = null): string
+    public function generate(?Profile $profile, $certifications, array $tailoredCv, string $lang = 'id', ?string $targetPosition = null, string $track = 'dev'): string
     {
         // Crucial: enable XML entity escaping so special characters like '&' don't corrupt the document
         Settings::setOutputEscapingEnabled(true);
@@ -102,6 +103,49 @@ class DocxGeneratorService
             $section->addText($tailoredCv['summary'], $bodyStyle, ['spaceAfter' => 80, 'alignment' => Jc::BOTH]);
         }
 
+        // 4. WORK EXPERIENCE (rendered before projects for the ops track, after them for dev)
+        $addExperiences = function () use ($section, $tailoredCv, $lang, $fontFamily, $sectionTitleStyle, $sectionHeadingPara, $entryTitleBold, $entryDateStyle, $bodyStyle, $bulletPara) {
+            if (!empty($tailoredCv['experiences']) && is_array($tailoredCv['experiences'])) {
+                $section->addText(CvLocale::header('experience', $lang), $sectionTitleStyle, $sectionHeadingPara);
+
+                foreach ($tailoredCv['experiences'] as $exp) {
+                    $pos = $exp['position'] ?? '';
+                    $comp = $exp['company'] ?? '';
+                    $dateRange = CvLocale::formatRange($exp['start_date'] ?? '', $exp['end_date'] ?? '', $lang);
+
+                    // Header line: Position | Company and Date
+                    $headerTable = $section->addTable(['width' => 100 * 50, 'unit' => 'pct']);
+                    $row = $headerTable->addRow();
+                    $cellLeft = $row->addCell(7200);
+                    $cellRight = $row->addCell(2800);
+
+                    $textrun = $cellLeft->addTextRun(['spaceAfter' => 10]);
+                    $textrun->addText($pos, $entryTitleBold);
+                    if (!empty($comp)) {
+                        $textrun->addText(" | {$comp}", ['name' => $fontFamily, 'size' => 10, 'color' => '334155']);
+                    }
+
+                    $cellRight->addText($dateRange, $entryDateStyle, ['alignment' => Jc::RIGHT, 'spaceAfter' => 10]);
+
+                    // Bullet points
+                    if (!empty($exp['bullet_points']) && is_array($exp['bullet_points'])) {
+                        foreach ($exp['bullet_points'] as $b) {
+                            $content = is_array($b) ? ($b['content'] ?? '') : $b;
+                            if (!empty($content)) {
+                                $section->addListItem($content, 0, $bodyStyle, null, $bulletPara);
+                            }
+                        }
+                    }
+
+                    $section->addText('', [], ['spaceAfter' => 30]);
+                }
+            }
+        };
+
+        if ($track === 'ops') {
+            $addExperiences();
+        }
+
         // 3. KEY PROJECTS
         if (!empty($tailoredCv['projects']) && is_array($tailoredCv['projects'])) {
             $section->addText(CvLocale::header('projects', $lang), $sectionTitleStyle, $sectionHeadingPara);
@@ -129,41 +173,8 @@ class DocxGeneratorService
             }
         }
 
-        // 4. WORK EXPERIENCE
-        if (!empty($tailoredCv['experiences']) && is_array($tailoredCv['experiences'])) {
-            $section->addText(CvLocale::header('experience', $lang), $sectionTitleStyle, $sectionHeadingPara);
-
-            foreach ($tailoredCv['experiences'] as $exp) {
-                $pos = $exp['position'] ?? '';
-                $comp = $exp['company'] ?? '';
-                $dateRange = CvLocale::formatRange($exp['start_date'] ?? '', $exp['end_date'] ?? '', $lang);
-
-                // Header line: Position | Company and Date
-                $headerTable = $section->addTable(['width' => 100 * 50, 'unit' => 'pct']);
-                $row = $headerTable->addRow();
-                $cellLeft = $row->addCell(7200);
-                $cellRight = $row->addCell(2800);
-
-                $textrun = $cellLeft->addTextRun(['spaceAfter' => 10]);
-                $textrun->addText($pos, $entryTitleBold);
-                if (!empty($comp)) {
-                    $textrun->addText(" | {$comp}", ['name' => $fontFamily, 'size' => 10, 'color' => '334155']);
-                }
-
-                $cellRight->addText($dateRange, $entryDateStyle, ['alignment' => Jc::RIGHT, 'spaceAfter' => 10]);
-
-                // Bullet points
-                if (!empty($exp['bullet_points']) && is_array($exp['bullet_points'])) {
-                    foreach ($exp['bullet_points'] as $b) {
-                        $content = is_array($b) ? ($b['content'] ?? '') : $b;
-                        if (!empty($content)) {
-                            $section->addListItem($content, 0, $bodyStyle, null, $bulletPara);
-                        }
-                    }
-                }
-
-                $section->addText('', [], ['spaceAfter' => 30]);
-            }
+        if ($track !== 'ops') {
+            $addExperiences();
         }
 
         // 5. EDUCATION
