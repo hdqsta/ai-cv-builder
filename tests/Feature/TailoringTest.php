@@ -29,7 +29,7 @@ class TailoringTest extends TestCase
             'job_description' => $jobDescriptionText,
             'target_position' => 'Backend Developer',
             'output_language' => 'en',
-            'ai_model' => 'gemini-2.5-flash',
+            'ai_model' => 'gemini-3.1-flash-lite',
         ]);
 
         $this->assertDatabaseHas('generated_cvs', [
@@ -38,7 +38,7 @@ class TailoringTest extends TestCase
             'status' => CvStatus::Pending->value,
             'is_instant_check' => false,
             'output_language' => 'en',
-            'ai_model' => 'gemini-2.5-flash',
+            'ai_model' => 'gemini-3.1-flash-lite',
         ]);
 
         $generatedCv = GeneratedCv::first();
@@ -145,7 +145,7 @@ class TailoringTest extends TestCase
             'target_position' => 'Senior Developer',
             'job_description' => $jobDescriptionText,
             'output_language' => 'en',
-            'ai_model' => 'gemini-2.5-flash',
+            'ai_model' => 'gemini-3.1-flash-lite',
         ]);
         
         $response->assertRedirect();

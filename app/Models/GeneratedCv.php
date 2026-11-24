@@ -16,10 +16,6 @@ class GeneratedCv extends Model
     public const OUTPUT_LANG_EN = 'en';
 
     public const AI_MODELS = [
-        'gemini-2.5-flash' => [
-            'label'       => 'Gemini 2.5 Flash',
-            'description' => 'Lebih cerdas & konteks lebih dalam. Cocok untuk CV dengan pengalaman kompleks atau JD yang detail. Sedikit lebih lambat.',
-        ],
         'gemini-3.1-flash-lite' => [
             'label'       => 'Gemini 3.1 Flash Lite',
             'description' => 'Lebih cepat & ringan. Cocok untuk draft cepat atau JD yang straightforward. Default sistem.',
