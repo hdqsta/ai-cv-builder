@@ -65,3 +65,22 @@ Route::post('/docs-qa', [DocsQaController::class, 'ask'])->name('docs-qa.ask');
 // Internal Dev Tool: CV Assistant Agent (Function Calling / Tool-Calling)
 Route::get('/agent-qa', [AgentController::class, 'index'])->name('agent-qa.index');
 Route::post('/agent-qa', [AgentController::class, 'ask'])->name('agent-qa.ask');
+
+// CV Composer: susun ulang CV jadi (import HTML template), tanpa LLM
+Route::controller(\App\Http\Controllers\CvComposerController::class)->prefix('composer')->name('composer.')->group(function () {
+    Route::get('/', 'index')->name('index');
+    Route::post('/import', 'import')->name('import');
+    Route::patch('/blocks/{block}', 'updateBlock')->name('blocks.update');
+    Route::patch('/sections/{section}', 'updateSection')->name('sections.update');
+    Route::post('/blocks/{block}/split', 'splitBlock')->name('blocks.split');
+    Route::post('/blocks/{block}/merge', 'mergeBlock')->name('blocks.merge');
+    Route::post('/sections/{section}/blocks', 'copyBlock')->name('sections.copy-block');
+    Route::post('/sections/{section}/suggest', 'suggestOrder')->name('sections.suggest');
+    Route::get('/{document}', 'edit')->name('edit');
+    Route::patch('/{document}', 'update')->name('update');
+    Route::post('/{document}/photo', 'photo')->name('photo');
+    Route::post('/{document}/reorder', 'reorder')->name('reorder');
+    Route::post('/{document}/duplicate', 'duplicate')->name('duplicate');
+    Route::delete('/{document}', 'destroy')->name('destroy');
+    Route::get('/{document}/pdf', 'pdf')->name('pdf');
+});

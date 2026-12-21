@@ -1,0 +1,36 @@
+Budi Contoh
+Junior Web Developer · Laravel / PHP
+Kota Contoh, Indonesiabudi@example.test+62 800-0000-0000github.com/contoh
+RINGKASAN
+Lulusan D3 yang terbiasa membangun aplikasi web dengan Laravel dan MySQL, serta rapi dalam dokumentasi dan terbiasa
+bekerja dengan tim lintas divisi.
+PENGALAMAN KERJA
+PT Satu Contoh	Jul 2025 – Des 2025
+Staf Administrasi Proyek (Magang)
+Memverifikasi 120+ dokumen serah terima setiap bulan dengan memastikan kesesuaian tanggal, kontrak, dan hasil pekerjaan di
+lapangan.
+Menyusun rekap rekonsiliasi mingguan di spreadsheet.
+PROYEK TEKNIS
+Sistem Inventaris Gudang
+Laravel, MySQL, Tailwind
+CRUD barang masuk/keluar dengan laporan PDF.
+Hak akses admin dan staf.
+Aplikasi Antrean Klinik
+PHP, JavaScript
+Nomor antrean real-time di layar tunggu.
+PENDIDIKAN
+Politeknik Contoh	2023 – 2026
+D3 Manajemen Informatika · IPK 3,50
+SMA Negeri Contoh	2020 – 2023
+IPA
+ORGANISASI
+Anggota Himpunan Mahasiswa Contoh (2023 – 2025).
+SERTIFIKASI & PRESTASI
+Sertifikat Kompetensi – Junior Web Programmer (Lembaga Contoh, 2025)
+Juara 2 Lomba Desain Web Tingkat Kampus (2024)
+KEAHLIAN
+Backend	PHP, Laravel, MySQL, REST API,
+Postman
+Pengujian &
+Dokumentasi
+Tools	Git, Figma
