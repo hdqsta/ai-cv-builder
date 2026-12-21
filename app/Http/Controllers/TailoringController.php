@@ -251,6 +251,18 @@ class TailoringController extends Controller
 
         $validatedData['projects'] = array_values(array_merge($projects, $addedProjects));
 
+        // Skill groups can be added/removed on the review page, so indexes may have gaps.
+        // Re-index them and drop groups left without any skill.
+        if (isset($validatedData['skills_highlighted']) && is_array($validatedData['skills_highlighted'])) {
+            $validatedData['skills_highlighted'] = array_values(array_filter(
+                array_map(fn ($group) => [
+                    'category' => $group['category'],
+                    'skills' => array_values($group['skills'] ?? []),
+                ], $validatedData['skills_highlighted']),
+                fn ($group) => $group['skills'] !== []
+            ));
+        }
+
         $generatedCv->tailored_cv_final = [
             'tailored_cv' => $validatedData,
         ];

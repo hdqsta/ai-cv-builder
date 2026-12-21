@@ -741,21 +741,82 @@
                     5. Highlighted Skills & Competencies
                 </h3>
 
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4" id="skill-groups">
                     @foreach ($tailoredData['skills_highlighted'] ?? [] as $skIndex => $skGroup)
-                        <div class="p-4 rounded-2xl bg-slate-950/60 border border-slate-800 space-y-3">
-                            <input type="text" name="skills_highlighted[{{ $skIndex }}][category]" value="{{ $skGroup['category'] }}" required
-                                   class="w-full text-xs font-bold bg-slate-900 border border-slate-700/80 text-teal-300 rounded-xl p-2">
+                        <div class="skill-group-card p-4 rounded-2xl bg-slate-950/60 border border-slate-800 space-y-3" data-sk-index="{{ $skIndex }}">
+                            <div class="flex items-center gap-2">
+                                <input type="text" name="skills_highlighted[{{ $skIndex }}][category]" value="{{ $skGroup['category'] }}" required
+                                       class="w-full text-xs font-bold bg-slate-900 border border-slate-700/80 text-teal-300 rounded-xl p-2">
+                                <button type="button" class="js-remove-skill-group text-[11px] text-rose-300 hover:text-rose-200 px-2" title="Hapus kelompok">&times;</button>
+                            </div>
 
-                            <div class="space-y-2">
+                            <div class="space-y-2 js-skill-list">
                                 @foreach ($skGroup['skills'] ?? [] as $sSubIndex => $skName)
-                                    <input type="text" name="skills_highlighted[{{ $skIndex }}][skills][]" value="{{ $skName }}" required
-                                           class="w-full text-xs bg-slate-900 border border-slate-800 rounded-lg p-2 text-slate-200">
+                                    <div class="flex items-center gap-2 js-skill-row">
+                                        <input type="text" name="skills_highlighted[{{ $skIndex }}][skills][]" value="{{ $skName }}" required
+                                               class="w-full text-xs bg-slate-900 border border-slate-800 rounded-lg p-2 text-slate-200">
+                                        <button type="button" class="js-remove-skill text-[11px] text-slate-400 hover:text-rose-300 px-1" title="Hapus skill">&times;</button>
+                                    </div>
                                 @endforeach
                             </div>
+                            <button type="button" class="js-add-skill text-[11px] font-semibold text-teal-300 hover:text-teal-200">+ Tambah skill</button>
                         </div>
                     @endforeach
                 </div>
+                <button type="button" id="js-add-skill-group" class="text-xs font-semibold text-teal-300 hover:text-teal-200">+ Tambah kelompok skill</button>
+
+                <script>
+                (function () {
+                    const wrap = document.getElementById('skill-groups');
+                    if (!wrap) return;
+                    const inputCls = 'w-full text-xs bg-slate-900 border border-slate-800 rounded-lg p-2 text-slate-200';
+                    const nextIndex = () => {
+                        let max = -1;
+                        wrap.querySelectorAll('.skill-group-card').forEach(c => { max = Math.max(max, parseInt(c.dataset.skIndex, 10) || 0); });
+                        return max + 1;
+                    };
+                    const skillRow = (idx, value) => {
+                        const row = document.createElement('div');
+                        row.className = 'flex items-center gap-2 js-skill-row';
+                        const inp = document.createElement('input');
+                        inp.type = 'text'; inp.required = true; inp.className = inputCls;
+                        inp.name = 'skills_highlighted[' + idx + '][skills][]'; inp.value = value || '';
+                        const del = document.createElement('button');
+                        del.type = 'button'; del.className = 'js-remove-skill text-[11px] text-slate-400 hover:text-rose-300 px-1';
+                        del.title = 'Hapus skill'; del.innerHTML = '&times;';
+                        row.append(inp, del);
+                        return row;
+                    };
+                    wrap.addEventListener('click', (e) => {
+                        const card = e.target.closest('.skill-group-card');
+                        if (e.target.closest('.js-add-skill') && card) {
+                            const row = skillRow(card.dataset.skIndex, '');
+                            card.querySelector('.js-skill-list').appendChild(row);
+                            row.querySelector('input').focus();
+                        } else if (e.target.closest('.js-remove-skill')) {
+                            e.target.closest('.js-skill-row').remove();
+                        } else if (e.target.closest('.js-remove-skill-group') && card) {
+                            card.remove();
+                        }
+                    });
+                    document.getElementById('js-add-skill-group').addEventListener('click', () => {
+                        const idx = nextIndex();
+                        const card = document.createElement('div');
+                        card.className = 'skill-group-card p-4 rounded-2xl bg-slate-950/60 border border-slate-800 space-y-3';
+                        card.dataset.skIndex = idx;
+                        card.innerHTML =
+                            '<div class="flex items-center gap-2">' +
+                            '<input type="text" required placeholder="Nama kelompok (mis. Tools)" class="w-full text-xs font-bold bg-slate-900 border border-slate-700/80 text-teal-300 rounded-xl p-2">' +
+                            '<button type="button" class="js-remove-skill-group text-[11px] text-rose-300 hover:text-rose-200 px-2" title="Hapus kelompok">&times;</button></div>' +
+                            '<div class="space-y-2 js-skill-list"></div>' +
+                            '<button type="button" class="js-add-skill text-[11px] font-semibold text-teal-300 hover:text-teal-200">+ Tambah skill</button>';
+                        card.querySelector('input').name = 'skills_highlighted[' + idx + '][category]';
+                        card.querySelector('.js-skill-list').appendChild(skillRow(idx, ''));
+                        wrap.appendChild(card);
+                        card.querySelector('input').focus();
+                    });
+                })();
+                </script>
             </div>
 
             <!-- Submit Finalize Form Bar -->
