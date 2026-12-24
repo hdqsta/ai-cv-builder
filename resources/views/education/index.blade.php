@@ -1,35 +1,41 @@
 @extends('layouts.app')
 
 @section('content')
-<div class="space-y-6">
-    <div class="flex justify-between items-center">
-        <h2 class="text-2xl font-bold text-gray-900">Academic Background</h2>
+<div class="space-y-6 max-w-4xl mx-auto">
+    <div class="flex flex-wrap justify-between items-center gap-3">
+        <div class="flex items-center gap-4 min-w-0">
+            @if ($educations->isNotEmpty())
+                @include('partials.art', ['name' => 'education', 'class' => 'w-20 h-auto shrink-0'])
+            @endif
+            <h1 class="text-2xl sm:text-3xl font-medium">Academic Background</h1>
+        </div>
         <a href="{{ route('education.create') }}"
-           class="inline-flex items-center px-4 py-2 border border-transparent shadow-sm text-sm font-medium rounded-md text-white bg-indigo-600 hover:bg-indigo-700">
+           class="btn btn-primary">
             + Add Education
         </a>
     </div>
 
     @if ($educations->isEmpty())
-        <div class="bg-white p-6 rounded-lg border border-gray-200 text-center text-gray-500">
+        <div class="sheet px-6 py-10 text-center text-ink-3">
+            @include('partials.art', ['name' => 'education', 'class' => 'w-40 h-auto mx-auto mb-5'])
             No education history added yet.
         </div>
     @else
         <div class="space-y-6">
             @foreach ($educations as $education)
-                <div class="bg-white p-6 rounded-lg border border-gray-200 shadow-sm">
-                    <div class="flex justify-between items-start">
+                <div class="sheet p-5 sm:p-6">
+                    <div class="flex flex-wrap justify-between items-start gap-3">
                         <div>
-                            <h3 class="text-lg font-bold text-gray-900">{{ $education->degree }}</h3>
-                            <p class="text-sm font-medium text-indigo-600">{{ $education->institution }}</p>
-                            <p class="text-xs text-gray-500 mt-1">
+                            <h2 class="text-lg font-semibold text-ink">{{ $education->degree }}</h2>
+                            <p class="text-sm font-medium text-ink-2">{{ $education->institution }}</p>
+                            <p class="text-sm text-ink-3 mt-1">
                                 {{ $education->start_date->format('M Y') }} -
                                 {{ $education->end_date ? $education->end_date->format('M Y') : 'Present' }}
                             </p>
                         </div>
-                        <div class="flex space-x-2">
+                        <div class="flex gap-2 shrink-0">
                             <a href="{{ route('education.edit', $education) }}"
-                               class="inline-flex items-center px-3 py-1.5 border border-gray-300 rounded-md text-sm font-medium text-gray-700 bg-white hover:bg-gray-50">
+                               class="btn btn-sm">
                                 Edit
                             </a>
                             <form action="{{ route('education.destroy', $education) }}" method="POST"
@@ -37,7 +43,7 @@
                                 @csrf
                                 @method('DELETE')
                                 <button type="submit"
-                                        class="inline-flex items-center px-3 py-1.5 border border-transparent rounded-md text-sm font-medium text-white bg-red-600 hover:bg-red-700">
+                                        class="btn btn-danger btn-sm">
                                     Delete
                                 </button>
                             </form>
@@ -45,9 +51,9 @@
                     </div>
 
                     @if ($education->notes)
-                        <div class="mt-4 border-t border-gray-100 pt-4">
-                            <h4 class="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1">Additional Notes</h4>
-                            <p class="text-sm text-gray-600 whitespace-pre-line">{{ $education->notes }}</p>
+                        <div class="mt-4 border-t border-line pt-4">
+                            <h3 class="text-sm font-semibold text-ink-3 mb-1">Additional Notes</h3>
+                            <p class="text-sm text-ink-2 whitespace-pre-line">{{ $education->notes }}</p>
                         </div>
                     @endif
                 </div>

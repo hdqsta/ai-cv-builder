@@ -1,28 +1,34 @@
 @extends('layouts.app')
 
 @section('content')
-<div class="space-y-6">
-    <div class="flex justify-between items-center">
-        <h2 class="text-2xl font-bold text-gray-900">Projects Portfolio</h2>
+<div class="space-y-6 max-w-4xl mx-auto">
+    <div class="flex flex-wrap justify-between items-center gap-3">
+        <div class="flex items-center gap-4 min-w-0">
+            @if ($projects->isNotEmpty())
+                @include('partials.art', ['name' => 'project', 'class' => 'w-20 h-auto shrink-0'])
+            @endif
+            <h1 class="text-2xl sm:text-3xl font-medium">Projects Portfolio</h1>
+        </div>
         <a href="{{ route('projects.create') }}"
-           class="inline-flex items-center px-4 py-2 border border-transparent shadow-sm text-sm font-medium rounded-md text-white bg-indigo-600 hover:bg-indigo-700">
+           class="btn btn-primary">
             + Add Project
         </a>
     </div>
 
     @if ($projects->isEmpty())
-        <div class="bg-white p-6 rounded-lg border border-gray-200 text-center text-gray-500">
+        <div class="sheet px-6 py-10 text-center text-ink-3">
+            @include('partials.art', ['name' => 'project', 'class' => 'w-40 h-auto mx-auto mb-5'])
             No projects added yet.
         </div>
     @else
         <div class="space-y-6">
             @foreach ($projects as $project)
-                <div class="bg-white p-6 rounded-lg border border-gray-200 shadow-sm">
-                    <div class="flex justify-between items-start">
+                <div class="sheet p-5 sm:p-6">
+                    <div class="flex flex-wrap justify-between items-start gap-3">
                         <div>
-                            <h3 class="text-lg font-bold text-gray-900">{{ $project->name }}</h3>
+                            <h2 class="text-lg font-semibold text-ink">{{ $project->name }}</h2>
                             @if ($project->link)
-                                <a href="{{ $project->link }}" target="_blank" class="text-sm text-indigo-600 hover:underline mt-1 inline-block">
+                                <a href="{{ $project->link }}" target="_blank" class="link text-sm text-ink-2 mt-1 inline-block break-all">
                                     {{ $project->link }}
                                 </a>
                             @endif
@@ -30,16 +36,16 @@
                             @if (!empty($project->tech_stack))
                                 <div class="flex flex-wrap gap-1.5 mt-2">
                                     @foreach ($project->tech_stack as $tech)
-                                        <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-800 border border-gray-200">
+                                        <span class="tag">
                                             {{ $tech }}
                                         </span>
                                     @endforeach
                                 </div>
                             @endif
                         </div>
-                        <div class="flex space-x-2">
+                        <div class="flex gap-2 shrink-0">
                             <a href="{{ route('projects.edit', $project) }}"
-                               class="inline-flex items-center px-3 py-1.5 border border-gray-300 rounded-md text-sm font-medium text-gray-700 bg-white hover:bg-gray-50">
+                               class="btn btn-sm">
                                 Edit
                             </a>
                             <form action="{{ route('projects.destroy', $project) }}" method="POST"
@@ -47,7 +53,7 @@
                                 @csrf
                                 @method('DELETE')
                                 <button type="submit"
-                                        class="inline-flex items-center px-3 py-1.5 border border-transparent rounded-md text-sm font-medium text-white bg-red-600 hover:bg-red-700">
+                                        class="btn btn-danger btn-sm">
                                     Delete
                                 </button>
                             </form>
@@ -55,9 +61,9 @@
                     </div>
 
                     @if ($project->bulletPoints->isNotEmpty())
-                        <div class="mt-4 border-t border-gray-100 pt-4">
-                            <h4 class="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-2">Project Accomplishments</h4>
-                            <ul class="list-disc pl-5 space-y-1 text-sm text-gray-600">
+                        <div class="mt-4 border-t border-line pt-4">
+                            <h3 class="text-sm font-semibold text-ink-3 mb-2">Project Accomplishments</h3>
+                            <ul class="list-disc pl-5 space-y-1 text-sm text-ink-2">
                                 @foreach ($project->bulletPoints as $bullet)
                                     <li>{{ $bullet->content }}</li>
                                 @endforeach

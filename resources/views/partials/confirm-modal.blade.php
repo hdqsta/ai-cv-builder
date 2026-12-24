@@ -9,15 +9,15 @@
     Plain vanilla JS on purpose: the project ships no Alpine/CDN, and this must work without a Vite rebuild.
 --}}
 <div id="confirm-modal" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title" aria-describedby="confirm-modal-message"
-     hidden style="position:fixed;inset:0;z-index:9999;display:none;align-items:center;justify-content:center;padding:1rem;background:rgba(2,6,23,.75);">
-    <div class="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl" style="max-width:28rem;">
-        <h2 id="confirm-modal-title" class="text-base font-bold text-white">Konfirmasi</h2>
-        <p id="confirm-modal-message" class="mt-2 text-sm leading-relaxed text-slate-300"></p>
+     hidden style="position:fixed;inset:0;z-index:9999;display:none;align-items:center;justify-content:center;padding:1rem;background:rgba(42,42,39,.5);">
+    <div class="w-full max-w-md sheet p-6 shadow-lg" style="max-width:28rem;">
+        <h2 id="confirm-modal-title" class="text-lg font-semibold">Konfirmasi</h2>
+        <p id="confirm-modal-message" class="mt-2 text-ink-2"></p>
         <div class="mt-5 flex items-center justify-end gap-3">
             <button type="button" data-testid="confirm-cancel"
-                    class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 border border-slate-700">Batal</button>
+                    class="btn">Batal</button>
             <button type="button" data-testid="confirm-ok"
-                    class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-bold text-white border border-indigo-400/40">Lanjutkan</button>
+                    class="btn btn-primary">Lanjutkan</button>
         </div>
     </div>
 </div>

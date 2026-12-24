@@ -1,31 +1,34 @@
 @extends('layouts.app')
 
 @section('content')
-<div class="max-w-xl mx-auto bg-white p-6 rounded-lg border border-gray-200 shadow-sm">
-    <h2 class="text-2xl font-bold text-gray-900 mb-6">Add Work Experience</h2>
+<div class="sheet max-w-2xl mx-auto p-5 sm:p-8">
+    <div class="flex items-center gap-4 mb-6">
+        @include('partials.art', ['name' => 'experience', 'class' => 'w-20 h-auto shrink-0'])
+        <h1 class="text-2xl sm:text-3xl font-medium">Add Work Experience</h1>
+    </div>
 
     <form action="{{ route('experiences.store') }}" method="POST" class="space-y-6">
         @csrf
 
         <!-- Company -->
         <div>
-            <label for="company" class="block text-sm font-medium text-gray-700">Company Name</label>
+            <label for="company" class="block text-sm font-medium text-ink-2">Company Name</label>
             <input type="text" name="company" id="company" value="{{ old('company') }}" required
-                   class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm">
+                   class="mt-1 block w-full">
         </div>
 
         <!-- Position -->
         <div>
-            <label for="position" class="block text-sm font-medium text-gray-700">Job Title / Position</label>
+            <label for="position" class="block text-sm font-medium text-ink-2">Job Title / Position</label>
             <input type="text" name="position" id="position" value="{{ old('position') }}" required
-                   class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm">
+                   class="mt-1 block w-full">
         </div>
 
         <!-- Track -->
         <div>
-            <label for="track" class="block text-sm font-medium text-gray-700">Jalur CV</label>
+            <label for="track" class="block text-sm font-medium text-ink-2">Jalur CV</label>
             <select name="track" id="track" required
-                    class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm">
+                    class="mt-1 block w-full">
                 @foreach (\App\Models\Experience::TRACKS as $value => $label)
                     <option value="{{ $value }}" @selected(old('track', 'all') === $value)>{{ $label }}</option>
                 @endforeach
@@ -35,43 +38,43 @@
         <!-- Dates -->
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-                <label for="start_date" class="block text-sm font-medium text-gray-700">Start Date</label>
+                <label for="start_date" class="block text-sm font-medium text-ink-2">Start Date</label>
                 <input type="date" name="start_date" id="start_date" value="{{ old('start_date') }}" required
-                       class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm">
+                       class="mt-1 block w-full">
             </div>
             <div>
-                <label for="end_date" class="block text-sm font-medium text-gray-700">End Date (Leave blank if present)</label>
+                <label for="end_date" class="block text-sm font-medium text-ink-2">End Date (Leave blank if present)</label>
                 <input type="date" name="end_date" id="end_date" value="{{ old('end_date') }}"
-                       class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm">
+                       class="mt-1 block w-full">
             </div>
         </div>
 
         <!-- Bullet Points -->
         <div>
-            <label class="block text-sm font-medium text-gray-700 mb-2">Key Responsibilities & Accomplishments</label>
+            <label class="block text-sm font-medium text-ink-2 mb-2">Key Responsibilities & Accomplishments</label>
             <div id="bullets-container" class="space-y-4">
                 <!-- Initial Empty Bullet -->
                 <div class="flex gap-2 items-start">
-                    <textarea name="bullets[0][content]" rows="2" required placeholder="Describe your achievement..."
-                              class="flex-1 rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm"></textarea>
+                    <textarea aria-label="Poin" name="bullets[0][content]" rows="2" required placeholder="Describe your achievement..."
+                              class="flex-1"></textarea>
                     <button type="button" onclick="this.parentNode.remove()"
-                            class="px-3 py-2 bg-red-600 text-white rounded-md text-sm font-semibold hover:bg-red-700">Remove</button>
+                            class="btn btn-danger">Remove</button>
                 </div>
             </div>
             <button type="button" id="add-bullet-btn"
-                    class="mt-3 inline-flex items-center px-4 py-2 border border-gray-300 rounded-md shadow-sm text-sm font-medium text-gray-700 bg-white hover:bg-gray-50 focus:outline-none">
+                    class="btn mt-3">
                 + Add Bullet Point
             </button>
         </div>
 
         <!-- Submit Buttons -->
-        <div class="pt-4 border-t border-gray-100 flex justify-end space-x-3">
+        <div class="pt-4 border-t border-line flex justify-end gap-3">
             <a href="{{ route('experiences.index') }}"
-               class="inline-flex justify-center py-2 px-4 border border-gray-300 shadow-sm text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50">
+               class="btn">
                 Cancel
             </a>
             <button type="submit"
-                    class="inline-flex justify-center py-2 px-4 border border-transparent shadow-sm text-sm font-medium rounded-md text-white bg-indigo-600 hover:bg-indigo-700">
+                    class="btn btn-primary">
                 Create Experience
             </button>
         </div>
@@ -85,10 +88,10 @@
         const div = document.createElement('div');
         div.className = 'flex gap-2 items-start';
         div.innerHTML = `
-            <textarea name="bullets[${bulletIndex}][content]" rows="2" required placeholder="Describe your achievement..."
-                      class="flex-1 rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm"></textarea>
+            <textarea aria-label="Poin" name="bullets[${bulletIndex}][content]" rows="2" required placeholder="Describe your achievement..."
+                      class="flex-1"></textarea>
             <button type="button" onclick="this.parentNode.remove()"
-                    class="px-3 py-2 bg-red-600 text-white rounded-md text-sm font-semibold hover:bg-red-700">Remove</button>
+                    class="btn btn-danger">Remove</button>
         `;
         container.appendChild(div);
         bulletIndex++;
