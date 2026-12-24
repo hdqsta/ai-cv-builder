@@ -40,3 +40,7 @@ Thumbs.db
 *.sqlite-journal
 *.sql
 /database/backups
+
+# Local backups & generated outputs
+*.bak-*
+/Claude outputs/

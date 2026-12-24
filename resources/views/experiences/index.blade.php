@@ -22,6 +22,7 @@
                         <div>
                             <h3 class="text-lg font-bold text-gray-900">{{ $experience->position }}</h3>
                             <p class="text-sm font-medium text-indigo-600">{{ $experience->company }}</p>
+                            <span class="inline-block mt-1 px-2 py-0.5 text-xs rounded bg-gray-100 text-gray-700">{{ \App\Models\Experience::TRACKS[$experience->track] ?? $experience->track }}</span>
                             <p class="text-xs text-gray-500 mt-1">
                                 {{ $experience->start_date->format('M Y') }} -
                                 {{ $experience->end_date ? $experience->end_date->format('M Y') : 'Present' }}
@@ -33,7 +34,7 @@
                                 Edit
                             </a>
                             <form action="{{ route('experiences.destroy', $experience) }}" method="POST"
-                                  onsubmit="return confirm('Are you sure you want to delete this experience?');">
+                                  data-confirm="Are you sure you want to delete this experience?">
                                 @csrf
                                 @method('DELETE')
                                 <button type="submit"

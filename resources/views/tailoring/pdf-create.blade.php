@@ -86,6 +86,22 @@
                 </div>
             </div>
 
+            <!-- CV Track Selection -->
+            <div class="space-y-2">
+                <label for="track" class="block text-sm font-bold text-slate-200">
+                    Jalur CV <span class="text-indigo-400">*</span>
+                </label>
+                <select name="track" id="track" required
+                        class="block w-full p-3 bg-slate-950/80 border border-slate-700/80 rounded-2xl text-sm text-slate-100 focus:border-indigo-500 focus:ring-indigo-500">
+                    @foreach (\App\Models\GeneratedCv::TRACKS as $value => $label)
+                        <option value="{{ $value }}" @selected(old('track', 'dev') === $value)>{{ $label }}</option>
+                    @endforeach
+                </select>
+                @error('track')
+                    <p class="text-xs text-rose-400 font-semibold mt-1">{{ $message }}</p>
+                @enderror
+            </div>
+
             <!-- Model AI Selection -->
             <div class="space-y-3">
                 <label class="block text-sm font-bold text-slate-200">

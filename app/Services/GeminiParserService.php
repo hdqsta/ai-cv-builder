@@ -91,76 +91,27 @@ class GeminiParserService
             ];
         }
 
-        $url = "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent?key={$apiKey}";
-
-        $prompt = $this->buildPrompt($rawText);
-
-        $maxAttempts = 3;
-        $attempt = 0;
-        $delay = 1; // start with 1 second delay
-
-        while ($attempt < $maxAttempts) {
-            $attempt++;
-
-            try {
-                $response = Http::withHeaders([
-                    'Content-Type' => 'application/json',
-                ])->post($url, [
-                    'contents' => [
-                        [
-                            'parts' => [
-                                ['text' => $prompt]
-                            ]
-                        ]
-                    ],
-                    'generationConfig' => [
-                        'responseMimeType' => 'application/json'
-                    ]
-                ]);
-
-                if ($response->status() === 429) {
-                    if ($attempt >= $maxAttempts) {
-                        throw new Exception("Layanan AI sedang sibuk, coba lagi beberapa saat (Rate Limit Exceeded).");
-                    }
-                    sleep($delay);
-                    $delay *= 2; // exponential backoff
-                    continue;
-                }
-
-                if ($response->failed()) {
-                    throw new Exception("Gemini API returned error: " . $response->status() . " - " . $response->body());
-                }
-
-                $data = $response->json();
-                $textResult = $data['candidates'][0]['content']['parts'][0]['text'] ?? '';
-
-                if (empty($textResult)) {
-                    throw new Exception("Failed to retrieve text content from Gemini response.");
-                }
-
-                $textResult = trim($textResult);
-                if (preg_match('/^```(?:json)?\s*([\s\S]*?)\s*```$/i', $textResult, $matches)) {
-                    $textResult = trim($matches[1]);
-                }
-
-                $decoded = json_decode($textResult, true);
-                if (json_last_error() !== JSON_ERROR_NONE) {
-                    $snippet = substr($textResult, 0, 500);
-                    throw new Exception("Gemini did not return valid JSON: " . json_last_error_msg() . ". Response: " . $snippet);
-                }
-
-                return $this->sanitizeParsedData($decoded);
-
-            } catch (Exception $e) {
-                if ($attempt >= $maxAttempts) {
-                    throw $e;
-                }
-                sleep($delay);
-                $delay *= 2;
-            }
+        $call = app(GeminiClient::class)->generate($this->buildPrompt($rawText), $model);
+        if ($call['error'] !== null) {
+            throw new Exception($call['error']);
         }
 
-        throw new Exception("Failed to call Gemini API after multiple retries.");
+        $textResult = trim((string) $call['text']);
+        if ($textResult === '') {
+            throw new Exception("Failed to retrieve text content from Gemini response.");
+        }
+
+        if (preg_match('/^```(?:json)?\s*([\s\S]*?)\s*```$/i', $textResult, $matches)) {
+            $textResult = trim($matches[1]);
+        }
+
+        $decoded = json_decode($textResult, true);
+        if (json_last_error() !== JSON_ERROR_NONE) {
+            $snippet = substr($textResult, 0, 500);
+            throw new Exception("Gemini did not return valid JSON: " . json_last_error_msg() . ". Response: " . $snippet);
+        }
+
+        return $this->sanitizeParsedData($decoded);
     }
 
     /**

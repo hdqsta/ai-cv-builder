@@ -54,6 +54,10 @@
                             Tailor CV (JD)
                         </a>
 
+                        <a href="{{ route('composer.index') }}" class="px-3.5 py-2 rounded-lg text-sm font-medium transition-all duration-200 {{ request()->routeIs('composer.*') ? 'bg-indigo-600/20 text-indigo-300 border border-indigo-500/30' : 'text-slate-300 hover:text-white hover:bg-slate-800/50' }}">
+                            CV Composer
+                        </a>
+
                         <!-- Master Profile Dropdown or Items -->
                         <div class="h-4 w-px bg-slate-800 mx-1"></div>
 
@@ -99,6 +103,7 @@
             <a href="{{ route('education.index') }}" class="px-2.5 py-1.5 rounded-md whitespace-nowrap {{ request()->routeIs('education.*') ? 'bg-indigo-600 text-white' : 'text-slate-300' }}">Pendidikan</a>
             <a href="{{ route('skills.index') }}" class="px-2.5 py-1.5 rounded-md whitespace-nowrap {{ request()->routeIs('skills.*') ? 'bg-indigo-600 text-white' : 'text-slate-300' }}">Skills</a>
             <a href="{{ route('certifications.index') }}" class="px-2.5 py-1.5 rounded-md whitespace-nowrap {{ request()->routeIs('certifications.*') ? 'bg-indigo-600 text-white' : 'text-slate-300' }}">Sertifikasi</a>
+            <a href="{{ route('composer.index') }}" class="px-2.5 py-1.5 rounded-md whitespace-nowrap {{ request()->routeIs('composer.*') ? 'bg-indigo-600 text-white' : 'text-slate-300' }}">CV Composer</a>
         </div>
     </header>
 
@@ -158,6 +163,8 @@
             </div>
         </div>
     </footer>
+
+    @include('partials.confirm-modal')
 </body>
 </html>
 

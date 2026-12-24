@@ -14,12 +14,13 @@ class MasterProfileFormatter
     /**
      * Format the complete Master Profile into the exact JSON payload contract for AI Tailoring.
      *
+     * @param string|null $track Session CV track ('dev'|'ops'); only that track + 'all' experiences are included. Null = all.
      * @return array
      */
-    public function toTailoringPayload(): array
+    public function toTailoringPayload(?string $track = null): array
     {
         $profile = Profile::first();
-        $experiences = Experience::with('bulletPoints')->get();
+        $experiences = Experience::forTrack($track)->with('bulletPoints')->get();
         $education = Education::all();
         $skills = Skill::all();
         $projects = Project::with('bulletPoints')->get();
@@ -166,10 +167,10 @@ class MasterProfileFormatter
      *
      * @return array The `tailored_cv_data` portion of Call 2 input.
      */
-    public function toScoringPayloadFromMaster(): array
+    public function toScoringPayloadFromMaster(?string $track = null): array
     {
         $profile = Profile::first();
-        $experiences = Experience::with('bulletPoints')->get();
+        $experiences = Experience::forTrack($track)->with('bulletPoints')->get();
         $skills = Skill::all();
         $projects = Project::with('bulletPoints')->get();
 

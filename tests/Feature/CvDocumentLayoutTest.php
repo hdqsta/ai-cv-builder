@@ -155,4 +155,19 @@ class CvDocumentLayoutTest extends TestCase
         $this->assertNotFalse($experiencePos);
         $this->assertLessThan($experiencePos, $projectsPos);
     }
+
+    public function test_review_page_leaves_missing_education_notes_empty(): void
+    {
+        $generatedCv = GeneratedCv::create([
+            'job_description' => 'We are hiring a Full Stack Developer with Laravel and MySQL.',
+            'status' => CvStatus::Review,
+            'tailored_cv_raw' => ['tailored_cv' => ['education' => [[
+                'source_id' => '1', 'institution' => 'SMA Contoh', 'degree' => 'IPA', 'start_date' => '2020', 'end_date' => '2023',
+            ]]] + $this->tailoredCv()],
+        ]);
+
+        $html = $this->get(route('tailoring.review', $generatedCv))->assertOk()->getContent();
+
+        $this->assertStringContainsString('name="education[0][notes]" value=""', $html);
+    }
 }

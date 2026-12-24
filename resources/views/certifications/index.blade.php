@@ -30,7 +30,7 @@
                                 Edit
                             </a>
                             <form action="{{ route('certifications.destroy', $certification) }}" method="POST"
-                                  onsubmit="return confirm('Are you sure you want to delete this certification?');">
+                                  data-confirm="Are you sure you want to delete this certification?">
                                 @csrf
                                 @method('DELETE')
                                 <button type="submit"

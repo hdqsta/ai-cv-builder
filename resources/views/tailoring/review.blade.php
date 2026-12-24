@@ -12,6 +12,22 @@
         $isTailoringStageFailed = $generatedCv->status->value === 'failed' && !$hasTailoredRaw;
     @endphp
 
+    @if ($generatedCv->is_mock)
+        <div class="p-5 rounded-2xl border-2 border-red-500 bg-red-950/60 text-red-100 shadow-lg" role="alert" data-mock-banner>
+            <div class="text-lg font-extrabold tracking-wide text-red-300">MOCK RESULT</div>
+            <p class="text-sm mt-1">Sesi ini dihasilkan oleh engine mock lokal (GEMINI_API_KEY kosong atau <code>mock</code>), bukan oleh AI. Isinya placeholder. Download PDF/DOCX dinonaktifkan; isi API key yang valid lalu generate ulang.</p>
+        </div>
+    @endif
+
+    @if (!$generatedCv->is_mock && !empty($generatedCv->pdf_stats['warnings']))
+        <div class="p-4 rounded-2xl border border-amber-500/50 bg-amber-950/40 text-amber-100 text-xs space-y-1" data-pdf-warnings>
+            <div class="font-bold text-amber-300">Peringatan PDF (ekspor terakhir)</div>
+            @foreach ($generatedCv->pdf_stats['warnings'] as $pdfWarning)
+                <div>&bull; {{ $pdfWarning }}</div>
+            @endforeach
+        </div>
+    @endif
+
     <!-- Top Header & Status Banner -->
     <div class="glass-panel p-6 sm:p-8 rounded-3xl border border-slate-800 shadow-2xl flex flex-col md:flex-row items-start md:items-center justify-between gap-6 relative overflow-hidden ai-sparkle-bg">
         <div class="space-y-2">
@@ -84,6 +100,10 @@
         <!-- Header Action Buttons -->
         <div class="flex items-center gap-3 flex-wrap">
             @if ($hasFinal || ($generatedCv->is_instant_check && empty($generatedCv->raw_cv_text) && $generatedCv->status->value === 'completed'))
+                @if ($generatedCv->is_mock)
+                <span class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-800 text-slate-500 font-bold text-xs border border-slate-700 cursor-not-allowed" aria-disabled="true" title="Dinonaktifkan: hasil MOCK">Download PDF (dinonaktifkan)</span>
+                <span class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-800 text-slate-500 font-bold text-xs border border-slate-700 cursor-not-allowed" aria-disabled="true" title="Dinonaktifkan: hasil MOCK">Download Word (dinonaktifkan)</span>
+                @else
                 <a href="{{ route('tailoring.pdf', $generatedCv) }}" target="_blank" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-xs shadow-lg shadow-emerald-950/40 border border-emerald-400/30 transition-all hover:scale-[1.02]">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
@@ -96,11 +116,12 @@
                     </svg>
                     <span>Download Word (.docx)</span>
                 </a>
+                @endif
             @endif
 
             {{-- promote to tailoring button (only for instant check, completed state, NOT raw pdf upload) --}}
             @if ($generatedCv->is_instant_check && empty($generatedCv->raw_cv_text) && $generatedCv->status->value === 'completed')
-                <form action="{{ route('tailoring.promote', $generatedCv) }}" method="POST">
+                <form action="{{ route('tailoring.promote', $generatedCv) }}" method="POST" data-busy-form>
                     @csrf
                     <button type="submit" class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 hover:from-indigo-500 hover:to-pink-500 text-white font-bold text-xs shadow-lg shadow-indigo-950/40 border border-indigo-400/30 transition-all hover:scale-[1.02]">
                         <svg class="w-4 h-4 text-indigo-200" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -114,7 +135,7 @@
             {{-- Re-tailor Key Projects (translate + align with JD) for the saved version --}}
             @if (!$generatedCv->is_instant_check && !empty($tailoredData['projects']) && !in_array($generatedCv->status->value, ['scoring', 'tailoring']))
                 <form action="{{ route('tailoring.projects.retailor', $generatedCv) }}" method="POST"
-                      onsubmit="return confirm('AI akan men-tailor ulang SEMUA key project (terjemah + sesuaikan dengan JD). Editan yang belum disimpan akan hilang. Lanjutkan?');">
+                      data-confirm="AI akan men-tailor ulang SEMUA key project (terjemah + sesuaikan dengan JD). Editan yang belum disimpan akan hilang. Lanjutkan?">
                     @csrf
                     <button type="submit" title="Terjemahkan & sesuaikan semua key project dengan bahasa CV dan Job Description"
                             class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-100 font-bold text-xs border border-slate-600/70 shadow-lg transition-all hover:scale-[1.02]">
@@ -146,7 +167,7 @@
             @endif
 
             @if (in_array($generatedCv->status->value, ['pending', 'failed']) && $isTailoringStageFailed)
-                <form action="{{ route('tailoring.generate', $generatedCv) }}" method="POST" id="generate-form">
+                <form action="{{ route('tailoring.generate', $generatedCv) }}" method="POST" data-busy-form id="generate-form">
                     @csrf
                     <button type="submit" id="generate-btn" class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 hover:from-indigo-500 hover:to-pink-500 text-white font-semibold text-xs shadow-xl shadow-indigo-600/30 border border-indigo-400/30 transition-all hover:scale-[1.02]">
                         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -221,7 +242,7 @@
                         Klik tombol di bawah untuk memproses Master Profile Anda dengan Job Description di atas menggunakan AI Gemini.
                     </p>
                 </div>
-                <form action="{{ route('tailoring.generate', $generatedCv) }}" method="POST">
+                <form action="{{ route('tailoring.generate', $generatedCv) }}" method="POST" data-busy-form>
                     @csrf
                     <button type="submit" class="px-8 py-3.5 rounded-xl bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 hover:from-indigo-500 hover:to-pink-500 text-white font-bold text-sm shadow-xl shadow-indigo-600/30 border border-indigo-400/30 transition-all hover:scale-[1.02]">
                         Mulai AI Tailoring Now &rarr;
@@ -276,7 +297,7 @@
                     </form>
                 @else
                     {{-- Gagal sebelum final tersimpan → regenerate dari awal --}}
-                    <form action="{{ route('tailoring.generate', $generatedCv) }}" method="POST">
+                    <form action="{{ route('tailoring.generate', $generatedCv) }}" method="POST" data-busy-form>
                         @csrf
                         <button type="submit" class="px-6 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-semibold text-xs transition-colors shadow-lg shadow-rose-950/40">
                             Coba Lagi (Re-generate)
@@ -395,6 +416,17 @@
             $headline = $generatedCv->target_position ?: ($rawPayload['headline'] ?? ($rawPayload['tailored_cv']['headline'] ?? ''));
         @endphp
 
+        {{-- Model that actually produced this result (may differ from the chosen one after a fallback) --}}
+        @php $modelMeta = $rawPayload['meta'] ?? []; @endphp
+        @if (!empty($modelMeta['model_used']))
+            <p class="text-[11px] text-slate-400" data-model-used>
+                Model: <span class="font-semibold text-slate-200">{{ $modelMeta['model_used'] }}</span>
+                @if (!empty($modelMeta['model_fallback']['from']))
+                    <span class="text-amber-300">(fallback dari {{ $modelMeta['model_fallback']['from'] }} karena {{ $modelMeta['model_fallback']['reason'] ?? 'error' }})</span>
+                @endif
+            </p>
+        @endif
+
         {{-- Deterministic Faithfulness Warnings Banner --}}
         @if (!empty($warnings))
             <div class="glass-panel p-5 rounded-2xl border border-amber-500/40 bg-amber-950/20 space-y-2">
@@ -498,6 +530,11 @@
                 >{{ old('summary', $tailoredData['summary'] ?? '') }}</textarea>
             </div>
 
+            @php $experienceFirst = $generatedCv->track === 'ops'; @endphp
+            @if ($experienceFirst)
+                @include('tailoring.partials.review-experiences')
+            @endif
+
             <!-- 2. Key Projects -->
             @php
                 $tailoredProjects = $tailoredData['projects'] ?? [];
@@ -517,7 +554,7 @@
                             <svg class="w-5 h-5 text-sky-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4" />
                             </svg>
-                            2. Key Projects
+                            {{ $experienceFirst ? 3 : 2 }}. Key Projects
                         </h3>
                         <span class="text-[10px] font-semibold uppercase tracking-wider px-2.5 py-1 rounded-full bg-sky-500/20 text-sky-300 border border-sky-500/30">
                             {{ count($tailoredProjects) }} Proyek di CV
@@ -646,59 +683,9 @@
                 </script>
             @endif
 
-            <!-- 3. Tailored Work Experiences -->
-            <div class="glass-panel p-6 sm:p-8 rounded-3xl border border-slate-800 space-y-6">
-                <h3 class="text-base font-bold text-white flex items-center gap-2 border-b border-slate-800 pb-3">
-                    <svg class="w-5 h-5 text-purple-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 13.255A23.931 23.931 0 0112 15c-3.183 0-6.22-.62-9-1.745M16 6V4a2 2 0 00-2-2h-4a2 2 0 00-2 2v2m4 6h.01M5 20h14a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
-                    </svg>
-                    3. Pengalaman Kerja (Tailored Bullets)
-                </h3>
-
-                <div class="space-y-6">
-                    @foreach ($tailoredData['experiences'] ?? [] as $expIndex => $exp)
-                        <div class="p-5 rounded-2xl bg-slate-950/60 border border-slate-800/80 space-y-4">
-                            <!-- Hidden Source ID -->
-                            <input type="hidden" name="experiences[{{ $expIndex }}][source_id]" value="{{ $exp['source_id'] }}">
-
-                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                <div>
-                                    <label class="block text-xs font-medium text-slate-400 mb-1">Posisi / Jabatan</label>
-                                    <input type="text" name="experiences[{{ $expIndex }}][position]" value="{{ $exp['position'] }}" required
-                                           class="w-full text-xs bg-slate-900 border border-slate-700/80 rounded-xl p-2.5 text-white">
-                                </div>
-                                <div>
-                                    <label class="block text-xs font-medium text-slate-400 mb-1">Nama Perusahaan</label>
-                                    <input type="text" name="experiences[{{ $expIndex }}][company]" value="{{ $exp['company'] }}" required
-                                           class="w-full text-xs bg-slate-900 border border-slate-700/80 rounded-xl p-2.5 text-white">
-                                </div>
-                                <div>
-                                    <label class="block text-xs font-medium text-slate-400 mb-1">Tanggal Mulai</label>
-                                    <input type="text" name="experiences[{{ $expIndex }}][start_date]" value="{{ $exp['start_date'] }}" required
-                                           class="w-full text-xs bg-slate-900 border border-slate-700/80 rounded-xl p-2.5 text-white">
-                                </div>
-                                <div>
-                                    <label class="block text-xs font-medium text-slate-400 mb-1">Tanggal Selesai (Kosongkan jika aktif)</label>
-                                    <input type="text" name="experiences[{{ $expIndex }}][end_date]" value="{{ $exp['end_date'] ?? '' }}"
-                                           class="w-full text-xs bg-slate-900 border border-slate-700/80 rounded-xl p-2.5 text-white">
-                                </div>
-                            </div>
-
-                            <!-- Bullet Points -->
-                            <div class="space-y-3 pt-2">
-                                <label class="block text-xs font-bold text-slate-300">Poin Pencapaian Reframed</label>
-                                @foreach ($exp['bullet_points'] ?? [] as $bIndex => $b)
-                                    <div class="space-y-1">
-                                        <input type="hidden" name="experiences[{{ $expIndex }}][bullet_points][{{ $bIndex }}][source_bullet_id]" value="{{ is_array($b) ? $b['source_bullet_id'] : '' }}">
-                                        <textarea name="experiences[{{ $expIndex }}][bullet_points][{{ $bIndex }}][content]" rows="2" required
-                                                  class="w-full p-2.5 text-xs bg-slate-900 border border-slate-700/80 rounded-xl text-slate-200">{{ is_array($b) ? ($b['content'] ?? '') : $b }}</textarea>
-                                    </div>
-                                @endforeach
-                            </div>
-                        </div>
-                    @endforeach
-                </div>
-            </div>
+            @unless ($experienceFirst)
+                @include('tailoring.partials.review-experiences')
+            @endunless
 
             <!-- 4. Education -->
             <div class="glass-panel p-6 sm:p-8 rounded-3xl border border-slate-800 space-y-6">
@@ -736,8 +723,8 @@
                             </div>
                             <div class="sm:col-span-2">
                                 <label class="block text-xs font-medium text-slate-400 mb-1">Catatan Akademik / IPK (Opsional)</label>
-                                <input type="text" name="education[{{ $eduIndex }}][notes]" value="{{ $edu['notes'] ?? 'IPK 3.63 / 4.00' }}"
-                                       placeholder="Contoh: IPK 3.63 / 4.00"
+                                <input type="text" name="education[{{ $eduIndex }}][notes]" value="{{ $edu['notes'] ?? '' }}"
+                                       placeholder="Contoh: IPK 3.50 / 4.00"
                                        class="w-full text-xs bg-slate-900 border border-slate-700/80 rounded-xl p-2.5 text-white">
                             </div>
                         </div>
@@ -754,21 +741,82 @@
                     5. Highlighted Skills & Competencies
                 </h3>
 
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4" id="skill-groups">
                     @foreach ($tailoredData['skills_highlighted'] ?? [] as $skIndex => $skGroup)
-                        <div class="p-4 rounded-2xl bg-slate-950/60 border border-slate-800 space-y-3">
-                            <input type="text" name="skills_highlighted[{{ $skIndex }}][category]" value="{{ $skGroup['category'] }}" required
-                                   class="w-full text-xs font-bold bg-slate-900 border border-slate-700/80 text-teal-300 rounded-xl p-2">
+                        <div class="skill-group-card p-4 rounded-2xl bg-slate-950/60 border border-slate-800 space-y-3" data-sk-index="{{ $skIndex }}">
+                            <div class="flex items-center gap-2">
+                                <input type="text" name="skills_highlighted[{{ $skIndex }}][category]" value="{{ $skGroup['category'] }}" required
+                                       class="w-full text-xs font-bold bg-slate-900 border border-slate-700/80 text-teal-300 rounded-xl p-2">
+                                <button type="button" class="js-remove-skill-group text-[11px] text-rose-300 hover:text-rose-200 px-2" title="Hapus kelompok">&times;</button>
+                            </div>
 
-                            <div class="space-y-2">
+                            <div class="space-y-2 js-skill-list">
                                 @foreach ($skGroup['skills'] ?? [] as $sSubIndex => $skName)
-                                    <input type="text" name="skills_highlighted[{{ $skIndex }}][skills][]" value="{{ $skName }}" required
-                                           class="w-full text-xs bg-slate-900 border border-slate-800 rounded-lg p-2 text-slate-200">
+                                    <div class="flex items-center gap-2 js-skill-row">
+                                        <input type="text" name="skills_highlighted[{{ $skIndex }}][skills][]" value="{{ $skName }}" required
+                                               class="w-full text-xs bg-slate-900 border border-slate-800 rounded-lg p-2 text-slate-200">
+                                        <button type="button" class="js-remove-skill text-[11px] text-slate-400 hover:text-rose-300 px-1" title="Hapus skill">&times;</button>
+                                    </div>
                                 @endforeach
                             </div>
+                            <button type="button" class="js-add-skill text-[11px] font-semibold text-teal-300 hover:text-teal-200">+ Tambah skill</button>
                         </div>
                     @endforeach
                 </div>
+                <button type="button" id="js-add-skill-group" class="text-xs font-semibold text-teal-300 hover:text-teal-200">+ Tambah kelompok skill</button>
+
+                <script>
+                (function () {
+                    const wrap = document.getElementById('skill-groups');
+                    if (!wrap) return;
+                    const inputCls = 'w-full text-xs bg-slate-900 border border-slate-800 rounded-lg p-2 text-slate-200';
+                    const nextIndex = () => {
+                        let max = -1;
+                        wrap.querySelectorAll('.skill-group-card').forEach(c => { max = Math.max(max, parseInt(c.dataset.skIndex, 10) || 0); });
+                        return max + 1;
+                    };
+                    const skillRow = (idx, value) => {
+                        const row = document.createElement('div');
+                        row.className = 'flex items-center gap-2 js-skill-row';
+                        const inp = document.createElement('input');
+                        inp.type = 'text'; inp.required = true; inp.className = inputCls;
+                        inp.name = 'skills_highlighted[' + idx + '][skills][]'; inp.value = value || '';
+                        const del = document.createElement('button');
+                        del.type = 'button'; del.className = 'js-remove-skill text-[11px] text-slate-400 hover:text-rose-300 px-1';
+                        del.title = 'Hapus skill'; del.innerHTML = '&times;';
+                        row.append(inp, del);
+                        return row;
+                    };
+                    wrap.addEventListener('click', (e) => {
+                        const card = e.target.closest('.skill-group-card');
+                        if (e.target.closest('.js-add-skill') && card) {
+                            const row = skillRow(card.dataset.skIndex, '');
+                            card.querySelector('.js-skill-list').appendChild(row);
+                            row.querySelector('input').focus();
+                        } else if (e.target.closest('.js-remove-skill')) {
+                            e.target.closest('.js-skill-row').remove();
+                        } else if (e.target.closest('.js-remove-skill-group') && card) {
+                            card.remove();
+                        }
+                    });
+                    document.getElementById('js-add-skill-group').addEventListener('click', () => {
+                        const idx = nextIndex();
+                        const card = document.createElement('div');
+                        card.className = 'skill-group-card p-4 rounded-2xl bg-slate-950/60 border border-slate-800 space-y-3';
+                        card.dataset.skIndex = idx;
+                        card.innerHTML =
+                            '<div class="flex items-center gap-2">' +
+                            '<input type="text" required placeholder="Nama kelompok (mis. Tools)" class="w-full text-xs font-bold bg-slate-900 border border-slate-700/80 text-teal-300 rounded-xl p-2">' +
+                            '<button type="button" class="js-remove-skill-group text-[11px] text-rose-300 hover:text-rose-200 px-2" title="Hapus kelompok">&times;</button></div>' +
+                            '<div class="space-y-2 js-skill-list"></div>' +
+                            '<button type="button" class="js-add-skill text-[11px] font-semibold text-teal-300 hover:text-teal-200">+ Tambah skill</button>';
+                        card.querySelector('input').name = 'skills_highlighted[' + idx + '][category]';
+                        card.querySelector('.js-skill-list').appendChild(skillRow(idx, ''));
+                        wrap.appendChild(card);
+                        card.querySelector('input').focus();
+                    });
+                })();
+                </script>
             </div>
 
             <!-- Submit Finalize Form Bar -->
@@ -779,12 +827,17 @@
 
                 <div class="flex items-center gap-3">
                     @if ($hasFinal)
+                        @if ($generatedCv->is_mock)
+                        <span class="px-4 py-2.5 rounded-xl bg-slate-800 text-xs font-semibold text-slate-500 border border-slate-700 cursor-not-allowed" aria-disabled="true">Pratinjau PDF (MOCK)</span>
+                        <span class="px-4 py-2.5 rounded-xl bg-slate-800 text-xs font-semibold text-slate-500 border border-slate-700 cursor-not-allowed" aria-disabled="true">Download Word (MOCK)</span>
+                        @else
                         <a href="{{ route('tailoring.pdf', $generatedCv) }}" target="_blank" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 border border-slate-700 transition-colors">
                             Pratinjau PDF
                         </a>
                         <a href="{{ route('tailoring.docx', $generatedCv) }}" class="px-4 py-2.5 rounded-xl bg-blue-900/40 hover:bg-blue-800/60 text-xs font-semibold text-blue-300 border border-blue-700/60 transition-colors">
                             Download Word (.docx)
                         </a>
+                        @endif
                     @endif
 
                     <button type="submit" class="px-6 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 hover:from-indigo-500 hover:to-pink-500 text-white font-bold text-xs shadow-xl shadow-indigo-600/30 border border-indigo-400/30 transition-all hover:scale-[1.02]">
@@ -979,6 +1032,9 @@
                 @if (!empty($atsScore['meta']['model_used']))
                     <p class="relative text-[10px] text-slate-500 text-right">
                         Model: {{ $atsScore['meta']['model_used'] }}
+                        @if (!empty($atsScore['meta']['model_fallback']['from']))
+                            (fallback dari {{ $atsScore['meta']['model_fallback']['from'] }} karena {{ $atsScore['meta']['model_fallback']['reason'] ?? 'error' }})
+                        @endif
                         @if (!empty($atsScore['meta']['generated_at']))
                             &middot; {{ \Carbon\Carbon::parse($atsScore['meta']['generated_at'])->format('Y-m-d H:i') }}
                         @endif
@@ -988,4 +1044,41 @@
         @endif
     @endif
 </div>
+
+{{-- AI tailoring runs inside the request (up to ~3 min): show progress and ignore repeat clicks.
+     Plain form submit still works without JS; the guard resets on back/forward (pageshow). --}}
+<script>
+    (function () {
+        var forms = document.querySelectorAll('form[data-busy-form]');
+
+        function reset() {
+            forms.forEach(function (form) {
+                delete form.dataset.busy;
+                form.querySelectorAll('button[type="submit"]').forEach(function (btn) {
+                    btn.removeAttribute('aria-disabled');
+                    btn.classList.remove('opacity-60', 'cursor-wait');
+                    if (btn.dataset.idleHtml) btn.innerHTML = btn.dataset.idleHtml;
+                });
+            });
+        }
+
+        forms.forEach(function (form) {
+            form.addEventListener('submit', function (event) {
+                if (form.dataset.busy) {
+                    event.preventDefault(); // already submitted: the server is still working
+                    return;
+                }
+                form.dataset.busy = '1';
+                form.querySelectorAll('button[type="submit"]').forEach(function (btn) {
+                    btn.dataset.idleHtml = btn.innerHTML;
+                    btn.setAttribute('aria-disabled', 'true');
+                    btn.classList.add('opacity-60', 'cursor-wait');
+                    btn.textContent = 'AI sedang memproses… (1–3 menit, jangan klik ulang)';
+                });
+            });
+        });
+
+        window.addEventListener('pageshow', reset);
+    })();
+</script>
 @endsection

@@ -29,7 +29,7 @@ class TailoringTest extends TestCase
             'job_description' => $jobDescriptionText,
             'target_position' => 'Backend Developer',
             'output_language' => 'en',
-            'ai_model' => 'gemini-2.5-flash',
+            'ai_model' => 'gemini-3.1-flash-lite',
         ]);
 
         $this->assertDatabaseHas('generated_cvs', [
@@ -38,7 +38,7 @@ class TailoringTest extends TestCase
             'status' => CvStatus::Pending->value,
             'is_instant_check' => false,
             'output_language' => 'en',
-            'ai_model' => 'gemini-2.5-flash',
+            'ai_model' => 'gemini-3.1-flash-lite',
         ]);
 
         $generatedCv = GeneratedCv::first();
@@ -145,7 +145,7 @@ class TailoringTest extends TestCase
             'target_position' => 'Senior Developer',
             'job_description' => $jobDescriptionText,
             'output_language' => 'en',
-            'ai_model' => 'gemini-2.5-flash',
+            'ai_model' => 'gemini-3.1-flash-lite',
         ]);
         
         $response->assertRedirect();
@@ -494,5 +494,17 @@ class TailoringTest extends TestCase
         $response->assertOk();
         $response->assertSee('Hapus dari CV');
         $response->assertSee('name="projects[0][remove]"', false);
+    }
+
+    public function test_refine_panel_lists_the_new_quick_presets(): void
+    {
+        $generatedCv = $this->makeTailoredSession();
+
+        $response = $this->get(route('tailoring.review', $generatedCv));
+
+        $response->assertOk();
+        $response->assertSee('data-refine-preset="Fokus dokumentasi teknis (API, UML, PRD)"', false);
+        $response->assertSee('data-refine-preset="Fokus web development (Laravel, REST API, Git)"', false);
+        $response->assertSee('data-refine-preset="Hanya fakta dari profil, tanpa frasa generik atau klaim baru"', false);
     }
 }

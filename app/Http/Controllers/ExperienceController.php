@@ -23,6 +23,7 @@ class ExperienceController extends Controller
         $validated = $request->validate([
             'company' => 'required|string|max:255',
             'position' => 'required|string|max:255',
+            'track' => 'required|in:all,dev,ops',
             'start_date' => 'required|date',
             'end_date' => 'nullable|date|after_or_equal:start_date',
             'bullets' => 'nullable|array',
@@ -56,6 +57,7 @@ class ExperienceController extends Controller
         $validated = $request->validate([
             'company' => 'required|string|max:255',
             'position' => 'required|string|max:255',
+            'track' => 'required|in:all,dev,ops',
             'start_date' => 'required|date',
             'end_date' => 'nullable|date|after_or_equal:start_date',
             'bullets' => 'nullable|array',

@@ -20,6 +20,9 @@
         'Perkuat kata kunci ATS utama dari JD pada ringkasan',
         'Ringkas menjadi maksimal 2 bullet per pengalaman kerja',
         'Soroti kontribusi teknis proyek secara lebih terukur',
+        'Fokus dokumentasi teknis (API, UML, PRD)',
+        'Fokus web development (Laravel, REST API, Git)',
+        'Hanya fakta dari profil, tanpa frasa generik atau klaim baru',
     ];
 @endphp
 
@@ -112,7 +115,7 @@
                             value="1"
                             data-refine-clear
                             formnovalidate
-                            onclick="return confirm('AI akan men-tailor ulang TANPA prompt tambahan dan hasil sebelumnya akan diganti. Lanjutkan?')"
+                            data-confirm="AI akan men-tailor ulang TANPA prompt tambahan dan hasil sebelumnya akan diganti. Lanjutkan?"
                             class="text-[11px] font-semibold text-rose-300/80 hover:text-rose-200 underline decoration-dotted underline-offset-2 transition-colors"
                         >
                             Hapus prompt tambahan &amp; tailor ulang
@@ -148,6 +151,8 @@
                     });
                 });
 
+                var confirmedOnce = false;
+
                 form.addEventListener('submit', function (event) {
                     // The "remove extra prompt" button skips the instruction check.
                     var isClear = event.submitter && event.submitter.hasAttribute('data-refine-clear');
@@ -160,10 +165,25 @@
                     }
 
                     if (!isClear
-                        && form.getAttribute('data-has-final') === '1'
-                        && !window.confirm('AI akan men-tailor ulang CV ini dan versi final yang sudah tersimpan akan diganti. Lanjutkan?')) {
+                        && !confirmedOnce
+                        && form.getAttribute('data-has-final') === '1') {
+                        // In-page modal (async): hold the submit, then re-submit once confirmed.
                         event.preventDefault();
+                        var submitter = event.submitter;
+                        window.appConfirm('AI akan men-tailor ulang CV ini dan versi final yang sudah tersimpan akan diganti. Lanjutkan?')
+                            .then(function (ok) {
+                                if (!ok) { return; }
+                                confirmedOnce = true;
+                                if (typeof form.requestSubmit === 'function') {
+                                    form.requestSubmit(submitter || undefined);
+                                } else {
+                                    form.submit();
+                                }
+                            });
+                        return;
                     }
+
+                    confirmedOnce = false;
                 });
             });
         })();

@@ -27,6 +27,7 @@ class StoreJobDescriptionRequest extends FormRequest
             'target_position' => ['required', 'string', 'max:255'],
             'action' => ['sometimes', 'string', 'in:tailor,instant_check'],
             'output_language' => ['required', 'string', 'in:id,en,auto'],
+            'track' => ['sometimes', 'string', 'in:dev,ops'],
             'ai_model' => ['required', 'string', 'in:' . implode(',', array_keys(GeneratedCv::AI_MODELS))],
         ];
     }
@@ -48,6 +49,7 @@ class StoreJobDescriptionRequest extends FormRequest
             'action.in' => 'Aksi tidak valid.',
             'output_language.required' => 'Bahasa output wajib dipilih.',
             'output_language.in' => 'Bahasa output yang dipilih tidak valid.',
+            'track.in' => 'Jalur CV yang dipilih tidak valid.',
             'ai_model.required' => 'Model AI wajib dipilih.',
             'ai_model.in' => 'Model AI yang dipilih tidak valid.',
         ];

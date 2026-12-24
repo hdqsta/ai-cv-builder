@@ -22,6 +22,17 @@
                    class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm">
         </div>
 
+        <!-- Track -->
+        <div>
+            <label for="track" class="block text-sm font-medium text-gray-700">Jalur CV</label>
+            <select name="track" id="track" required
+                    class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm">
+                @foreach (\App\Models\Experience::TRACKS as $value => $label)
+                    <option value="{{ $value }}" @selected(old('track', $experience->track) === $value)>{{ $label }}</option>
+                @endforeach
+            </select>
+        </div>
+
         <!-- Dates -->
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>

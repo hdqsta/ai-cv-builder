@@ -11,7 +11,8 @@ use InvalidArgumentException;
 class ATSScoringEngine
 {
     public function __construct(
-        protected MasterProfileFormatter $formatter
+        protected MasterProfileFormatter $formatter,
+        protected GeminiClient $gemini
     ) {}
 
     /**
@@ -55,7 +56,7 @@ class ATSScoringEngine
             $tailoredCvData = $generatedCv->raw_cv_text;
         } else {
             if ($generatedCv->is_instant_check) {
-                $payload = $this->formatter->toScoringPayloadFromMaster();
+                $payload = $this->formatter->toScoringPayloadFromMaster($generatedCv->track);
             } else {
                 $payload = $this->formatter->toScoringPayload($generatedCv->tailored_cv_final);
             }
@@ -74,71 +75,16 @@ class ATSScoringEngine
             return;
         }
 
-        $url = "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent?key={$apiKey}";
         $outputLanguage = $generatedCv->output_language ?? 'id';
         $prompt = $this->buildSystemPrompt($tailoredCvData, $jobDescription, (string) $generatedCv->target_position, $isRawText, $outputLanguage);
 
-        $maxAttempts = 3;
-        $attempt = 0;
-        $delay = 1;
-        $textResult = null;
-
-        // ---- 3. HTTP call with same retry pattern as TailoringEngine ----
-        while ($attempt < $maxAttempts) {
-            $attempt++;
-
-            try {
-                $response = Http::timeout(120)
-                    ->withHeaders([
-                        'Content-Type' => 'application/json',
-                    ])
-                    ->post($url, [
-                        'contents' => [
-                            [
-                                'parts' => [
-                                    ['text' => $prompt]
-                                ]
-                            ]
-                        ],
-                        'generationConfig' => [
-                            'responseMimeType' => 'application/json'
-                        ]
-                    ]);
-
-                if ($response->status() === 429) {
-                    if ($attempt >= $maxAttempts) {
-                        $this->markAsFailed($generatedCv, "Rate Limit Exceeded (HTTP 429) saat menghubungi AI Gemini.", [
-                            'stage' => 'scoring',
-                        ]);
-                        return;
-                    }
-                    sleep($delay);
-                    $delay *= 2;
-                    continue;
-                }
-
-                if ($response->failed()) {
-                    $this->markAsFailed($generatedCv, "Gemini API error: HTTP " . $response->status() . " - " . $response->body(), [
-                        'stage' => 'scoring',
-                    ]);
-                    return;
-                }
-
-                $responseData = $response->json();
-                $textResult = $responseData['candidates'][0]['content']['parts'][0]['text'] ?? '';
-                break;
-
-            } catch (Exception $e) {
-                if ($attempt >= $maxAttempts) {
-                    $this->markAsFailed($generatedCv, "Koneksi ke AI Gemini gagal atau timeout (60s): " . $e->getMessage(), [
-                        'stage' => 'scoring',
-                    ]);
-                    return;
-                }
-                sleep($delay);
-                $delay *= 2;
-            }
+        // ---- 3. HTTP call through the shared client (retry + model fallback) ----
+        $call = $this->gemini->generate($prompt, $model);
+        if ($call['error'] !== null) {
+            $this->markAsFailed($generatedCv, $call['error'], ['stage' => 'scoring']);
+            return;
         }
+        $textResult = $call['text'];
 
         if (empty($textResult)) {
             $this->markAsFailed($generatedCv, "AI Gemini mengembalikan respon kosong.", ['stage' => 'scoring']);
@@ -174,7 +120,10 @@ class ATSScoringEngine
         if (!isset($decoded['meta']) || !is_array($decoded['meta'])) {
             $decoded['meta'] = [];
         }
-        $decoded['meta']['model_used'] = $model;
+        $decoded['meta']['model_used'] = $call['model_used'] ?? $model;
+        if (!empty($call['fallback_from'])) {
+            $decoded['meta']['model_fallback'] = ['from' => $call['fallback_from'], 'reason' => $call['fallback_reason']];
+        }
         $decoded['meta']['generated_at'] = now()->toIso8601String();
 
         // ---- 7. Persist success ----

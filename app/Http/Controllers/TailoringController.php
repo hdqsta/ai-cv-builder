@@ -19,6 +19,7 @@ use App\Services\TailoringEngine;
 use App\Services\MasterProfileFormatter;
 use App\Services\TextExtractor;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Response;
 use Illuminate\Support\Str;
@@ -62,6 +63,7 @@ class TailoringController extends Controller
             'target_position' => $validated['target_position'],
             'is_instant_check' => ($action === 'instant_check'),
             'output_language' => $outputLanguage,
+            'track' => $validated['track'] ?? 'dev',
             'ai_model' => $validated['ai_model'],
             'status' => CvStatus::Pending,
             'tailored_cv_raw' => null,
@@ -77,9 +79,31 @@ class TailoringController extends Controller
      */
     public function generate(GeneratedCv $generatedCv): RedirectResponse
     {
+        if ($this->tailoringInFlight($generatedCv)) {
+            return $this->tailoringInFlightResponse($generatedCv);
+        }
+
         $this->tailoringEngine->generate($generatedCv);
 
         return redirect()->route('tailoring.review', $generatedCv);
+    }
+
+    /**
+     * A tailoring run that started less than 4 minutes ago is still in flight (the engine's
+     * time limit is 180s). A repeated click must not start a second Gemini call; an older
+     * 'tailoring' status is a crashed run and may be retried.
+     */
+    protected function tailoringInFlight(GeneratedCv $generatedCv): bool
+    {
+        return $generatedCv->status === CvStatus::Tailoring
+            && $generatedCv->updated_at !== null
+            && $generatedCv->updated_at->gt(now()->subMinutes(4));
+    }
+
+    protected function tailoringInFlightResponse(GeneratedCv $generatedCv): RedirectResponse
+    {
+        return redirect()->route('tailoring.review', $generatedCv)
+            ->with('error', 'AI masih memproses sesi ini (1-3 menit). Tunggu sebentar lalu muat ulang halaman ini; tidak perlu klik ulang.');
     }
 
     /**
@@ -140,7 +164,7 @@ class TailoringController extends Controller
         // If instant check, also pass master profile formatted details
         $masterProfile = null;
         if ($generatedCv->is_instant_check) {
-            $masterProfile = $this->formatter->toScoringPayloadFromMaster()['tailored_cv_data'];
+            $masterProfile = $this->formatter->toScoringPayloadFromMaster($generatedCv->track)['tailored_cv_data'];
         }
 
         // Master Profile projects feed the "reselect project" picker on the review form.
@@ -188,22 +212,6 @@ class TailoringController extends Controller
     }
 
     /**
-     * Last-resort mapping when the AI cannot tailor the projects: paste Master Profile wording as-is.
-     */
-    protected function verbatimProjects(array $masterProjects): array
-    {
-        return array_map(fn ($project) => [
-            'source_id' => (string) ($project['id'] ?? ''),
-            'name' => (string) ($project['name'] ?? ''),
-            'tech_stack' => array_values((array) ($project['tech_stack'] ?? [])),
-            'bullet_points' => array_map(fn ($bullet) => [
-                'source_bullet_id' => (string) ($bullet['id'] ?? ''),
-                'content' => (string) ($bullet['content'] ?? ''),
-            ], $project['bullet_points'] ?? []),
-        ], $masterProjects);
-    }
-
-    /**
      * Save final user edits into tailored_cv_final.
      */
     public function finalize(SaveFinalCvRequest $request, GeneratedCv $generatedCv): RedirectResponse
@@ -222,7 +230,7 @@ class TailoringController extends Controller
         //    (translated + aligned with the JD) instead of being pasted verbatim.
         $selectedIds = array_values(array_unique(array_filter(array_map('intval', (array) $request->input('add_project_ids', [])))));
         $addedProjects = [];
-        $tailoringFailed = false;
+        $failedProjects = [];
 
         if ($selectedIds !== []) {
             $existingSourceIds = array_map('strval', array_filter(array_column($projects, 'source_id')));
@@ -233,16 +241,27 @@ class TailoringController extends Controller
             ));
 
             if ($projectsToAdd !== []) {
-                $addedProjects = $this->tailoringEngine->tailorProjects($generatedCv, $projectsToAdd);
-
-                if ($addedProjects === []) {
-                    $tailoringFailed = true;
-                    $addedProjects = $this->verbatimProjects($projectsToAdd);
-                }
+                // Failed projects come back with their Master Profile text, flagged in `failed`
+                // (and in meta + review warnings) so they are never added silently.
+                $result = $this->tailoringEngine->tailorProjects($generatedCv, $projectsToAdd);
+                $addedProjects = $result['projects'];
+                $failedProjects = array_column($result['failed'], 'name');
             }
         }
 
         $validatedData['projects'] = array_values(array_merge($projects, $addedProjects));
+
+        // Skill groups can be added/removed on the review page, so indexes may have gaps.
+        // Re-index them and drop groups left without any skill.
+        if (isset($validatedData['skills_highlighted']) && is_array($validatedData['skills_highlighted'])) {
+            $validatedData['skills_highlighted'] = array_values(array_filter(
+                array_map(fn ($group) => [
+                    'category' => $group['category'],
+                    'skills' => array_values($group['skills'] ?? []),
+                ], $validatedData['skills_highlighted']),
+                fn ($group) => $group['skills'] !== []
+            ));
+        }
 
         $generatedCv->tailored_cv_final = [
             'tailored_cv' => $validatedData,
@@ -256,8 +275,8 @@ class TailoringController extends Controller
 
         $message = 'Versi final CV berhasil disimpan! Anda sekarang dapat mengunduh PDF.';
 
-        if ($tailoringFailed) {
-            $message .= ' Catatan: AI gagal men-tailor proyek baru, jadi teks Master Profile dipakai apa adanya — klik "Tailor Ulang Key Projects".';
+        if ($failedProjects !== []) {
+            $message .= ' Peringatan: proyek ' . implode(', ', $failedProjects) . ' belum diterjemahkan karena panggilan AI gagal, jadi teks Master Profile dipakai apa adanya — klik "Tailor Ulang Key Projects".';
         } elseif (!empty($addedProjects)) {
             $message .= ' Proyek baru otomatis di-tailor AI sesuai bahasa output & JD.';
         }
@@ -324,6 +343,10 @@ class TailoringController extends Controller
      */
     public function promoteToTailoring(GeneratedCv $generatedCv): RedirectResponse
     {
+        if ($this->tailoringInFlight($generatedCv)) {
+            return $this->tailoringInFlightResponse($generatedCv);
+        }
+
         // 1. Promote to normal tailoring mode
         $generatedCv->is_instant_check = false;
         $generatedCv->status = CvStatus::Pending;
@@ -365,6 +388,7 @@ class TailoringController extends Controller
             'target_position' => ['required', 'string', 'max:255'],
             'job_description' => ['required', 'string', 'min:100'],
             'output_language' => ['required', 'string', 'in:id,en'],
+            'track' => ['sometimes', 'string', 'in:dev,ops'],
             'ai_model' => ['required', 'string', 'in:' . implode(',', array_keys(GeneratedCv::AI_MODELS))],
         ], [
             'cv_file.required' => 'File CV wajib diunggah.',
@@ -393,6 +417,7 @@ class TailoringController extends Controller
             'raw_cv_text' => $extractedText,
             'is_instant_check' => true,
             'output_language' => $request->input('output_language'),
+            'track' => $request->input('track', 'dev'),
             'ai_model' => $request->input('ai_model'),
             'status' => CvStatus::Pending,
             'tailored_cv_raw' => null,
@@ -410,7 +435,7 @@ class TailoringController extends Controller
     protected function resolveTailoredCvData(GeneratedCv $generatedCv, ?Profile $profile): array
     {
         if ($generatedCv->is_instant_check) {
-            $experiences = Experience::with('bulletPoints')->get();
+            $experiences = Experience::forTrack($generatedCv->track)->with('bulletPoints')->get();
             $education = Education::all();
             $skills = Skill::all();
             $projects = Project::with('bulletPoints')->get();
@@ -461,10 +486,28 @@ class TailoringController extends Controller
     }
 
     /**
+     * Mock sessions contain placeholder text; exporting them could leak junk into a real application.
+     */
+    protected function mockExportBlocked(GeneratedCv $generatedCv, string $kind): Response|JsonResponse
+    {
+        $message = "Ekspor {$kind} diblokir: sesi #{$generatedCv->id} adalah MOCK RESULT (GEMINI_API_KEY kosong atau 'mock'). Isi API key yang valid lalu generate ulang.";
+
+        if (request()->query('format') === 'json' || request()->expectsJson()) {
+            return response()->json(['error' => $message, 'is_mock' => true], 409);
+        }
+
+        abort(409, $message);
+    }
+
+    /**
      * Download the final tailored CV as an ATS-friendly PDF.
      */
-    public function downloadPdf(GeneratedCv $generatedCv): Response|RedirectResponse
+    public function downloadPdf(GeneratedCv $generatedCv): Response|RedirectResponse|JsonResponse
     {
+        if ($generatedCv->is_mock) {
+            return $this->mockExportBlocked($generatedCv, 'PDF');
+        }
+
         // Guard check for raw pdf text check
         if (!empty($generatedCv->raw_cv_text)) {
             return redirect()->route('tailoring.review', $generatedCv)
@@ -491,14 +534,64 @@ class TailoringController extends Controller
         $dateStr = now()->format('Y-m-d');
         $fileName = "CV_{$sanitizedName}_{$dateStr}.pdf";
 
+        $output = $pdf->output();
+        $sizeBytes = strlen($output);
+        $pages = (int) $pdf->getDomPDF()->getCanvas()->get_page_count();
+
+        $maxBytes = (int) config('services.cv_export.max_bytes', 1048576);
+        $maxPages = (int) config('services.cv_export.max_pages', 2);
+
+        $warnings = [];
+        if ($sizeBytes > $maxBytes) {
+            $warnings[] = 'Ukuran PDF ' . round($sizeBytes / 1048576, 2) . ' MB melebihi batas ' . round($maxBytes / 1048576, 2) . ' MB; sebagian portal lamaran menolak file sebesar ini.';
+        }
+        if ($pages > $maxPages) {
+            $warnings[] = "PDF terdiri dari {$pages} halaman (lebih dari {$maxPages}); ringkas konten agar CV maksimal {$maxPages} halaman.";
+        }
+
+        $generatedCv->pdf_stats = [
+            'size_bytes' => $sizeBytes,
+            'pages' => $pages,
+            'warnings' => $warnings,
+            'generated_at' => now()->toIso8601String(),
+        ];
+        $generatedCv->save();
+
+        // Opsional: ?save=nama-file menyimpan salinan PDF ke folder job-hunt (dipakai tugas harian lamaran)
+        $savedPath = null;
+        $saveName = preg_replace('/[^A-Za-z0-9_\-]/', '', (string) request()->query('save', ''));
+        if ($saveName !== '') {
+            $saveDir = (string) config('services.cv_export.save_dir');
+            if (is_dir($saveDir)) {
+                $savedPath = $saveDir . DIRECTORY_SEPARATOR . $saveName . '.pdf';
+                file_put_contents($savedPath, $output);
+            } elseif (request()->query('format') === 'json') {
+                $warnings[] = "Folder tujuan simpan tidak ditemukan: {$saveDir}";
+            }
+        }
+
+        if (request()->query('format') === 'json') {
+            return response()->json([
+                'path' => $savedPath,
+                'size_bytes' => $sizeBytes,
+                'pages' => $pages,
+                'is_mock' => (bool) $generatedCv->is_mock,
+                'warnings' => $warnings,
+            ]);
+        }
+
         return $pdf->download($fileName);
     }
 
     /**
      * Download the final tailored CV as an ATS-friendly DOCX document.
      */
-    public function downloadDocx(GeneratedCv $generatedCv): BinaryFileResponse|RedirectResponse
+    public function downloadDocx(GeneratedCv $generatedCv): BinaryFileResponse|RedirectResponse|JsonResponse
     {
+        if ($generatedCv->is_mock) {
+            return $this->mockExportBlocked($generatedCv, 'DOCX');
+        }
+
         // Guard check for raw pdf text check
         if (!empty($generatedCv->raw_cv_text)) {
             return redirect()->route('tailoring.review', $generatedCv)
@@ -517,7 +610,7 @@ class TailoringController extends Controller
         $lang = $generatedCv->output_language ?? 'id';
         $targetPosition = $generatedCv->target_position ?: ($tailoredCv['headline'] ?? '');
 
-        $tempDocx = $this->docxGenerator->generate($profile, $certifications, $tailoredCv, $lang, $targetPosition);
+        $tempDocx = $this->docxGenerator->generate($profile, $certifications, $tailoredCv, $lang, $targetPosition, (string) $generatedCv->track);
 
         $candidateName = $profile->name ?? 'Candidate';
         $sanitizedName = Str::studly($candidateName);

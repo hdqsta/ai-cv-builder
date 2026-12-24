@@ -16,17 +16,22 @@ class GeneratedCv extends Model
     public const OUTPUT_LANG_EN = 'en';
 
     public const AI_MODELS = [
-        'gemini-2.5-flash' => [
-            'label'       => 'Gemini 2.5 Flash',
-            'description' => 'Lebih cerdas & konteks lebih dalam. Cocok untuk CV dengan pengalaman kompleks atau JD yang detail. Sedikit lebih lambat.',
-        ],
         'gemini-3.1-flash-lite' => [
             'label'       => 'Gemini 3.1 Flash Lite',
             'description' => 'Lebih cepat & ringan. Cocok untuk draft cepat atau JD yang straightforward. Default sistem.',
         ],
     ];
 
+    public const TRACKS = [
+        'dev' => 'Dev (full-stack, backend, web dev)',
+        'ops' => 'Ops/Support (IT support, NOC, implementation, QA, admin CRM)',
+    ];
+
+    // Mirrors the DB default so a fresh, unsaved model already has its track.
+    protected $attributes = ['track' => 'dev'];
+
     protected $fillable = [
+        'track',
         'job_description',
         'target_position',
         'raw_cv_text',
@@ -38,6 +43,8 @@ class GeneratedCv extends Model
         'output_language',
         'ai_model',
         'custom_instructions',
+        'is_mock',
+        'pdf_stats',
     ];
 
     protected $casts = [
@@ -46,5 +53,7 @@ class GeneratedCv extends Model
         'ats_score' => 'array',
         'status' => CvStatus::class,
         'is_instant_check' => 'boolean',
+        'is_mock' => 'boolean',
+        'pdf_stats' => 'array',
     ];
 }

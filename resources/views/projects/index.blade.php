@@ -43,7 +43,7 @@
                                 Edit
                             </a>
                             <form action="{{ route('projects.destroy', $project) }}" method="POST"
-                                  onsubmit="return confirm('Are you sure you want to delete this project?');">
+                                  data-confirm="Are you sure you want to delete this project?">
                                 @csrf
                                 @method('DELETE')
                                 <button type="submit"
