@@ -133,24 +133,60 @@ class HtmlCvParser
 
     private function itemBlock(DOMElement $item, DOMXPath $xpath): array
     {
-        $field = function (string $class) use ($item, $xpath): ?string {
+        $fieldNodes = [];
+        $field = function (string $class) use ($item, $xpath, &$fieldNodes): ?string {
             $found = $xpath->query(".//*[contains(concat(' ', normalize-space(@class), ' '), ' {$class} ')]", $item)->item(0);
+            if ($found) {
+                $fieldNodes[] = $found;
+            }
 
             return $found ? self::text($found) : null;
         };
 
-        $bullets = [];
-        foreach ($xpath->query('.//li', $item) as $li) {
-            $bullets[] = self::text($li);
+        $fields = ['title' => $field('title'), 'subtitle' => $field('sub'), 'date' => $field('date'), 'stack' => $field('stack')];
+
+        // Everything outside those fields, in source order, so stray text (a <p>, a second .sub) is never dropped.
+        $pieces = [];
+        $lastOwner = null;
+        foreach ($xpath->query('.//text()', $item) as $textNode) {
+            $li = $xpath->query('ancestor::li', $textNode)->item(0);
+            if (! $li && self::isInsideAny($textNode, $fieldNodes)) {
+                continue;
+            }
+            $owner = $li ?? $xpath->query('ancestor::*[self::p or self::div][1]', $textNode)->item(0) ?? $item;
+            if (! $lastOwner?->isSameNode($owner)) {
+                if (trim($textNode->textContent) === '') {
+                    continue; // indentation between elements
+                }
+                $pieces[] = '';
+                $lastOwner = $owner;
+            }
+            $pieces[count($pieces) - 1] .= $textNode->textContent;
+        }
+        $pieces = array_map(fn ($p) => trim(preg_replace('/\s+/u', ' ', $p)), $pieces);
+
+        // The editor keeps either bullets or a paragraph, so stray text joins the bullets when there are any.
+        $body = match (true) {
+            $pieces === [] => null,
+            $xpath->query('.//li', $item)->length > 0 => ['bullets' => $pieces],
+            default => ['paragraph' => implode(' ', $pieces)],
+        };
+
+        return self::block(...$fields, body: $body);
+    }
+
+    /** @param DOMNode[] $ancestors */
+    private static function isInsideAny(DOMNode $node, array $ancestors): bool
+    {
+        for ($n = $node->parentNode; $n !== null; $n = $n->parentNode) {
+            foreach ($ancestors as $ancestor) {
+                if ($n->isSameNode($ancestor)) {
+                    return true;
+                }
+            }
         }
 
-        return self::block(
-            title: $field('title'),
-            subtitle: $field('sub'),
-            date: $field('date'),
-            stack: $field('stack'),
-            body: $bullets ? ['bullets' => $bullets] : null,
-        );
+        return false;
     }
 
     private static function block(?string $title = null, ?string $subtitle = null, ?string $date = null, ?string $stack = null, ?array $body = null): array

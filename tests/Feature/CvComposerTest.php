@@ -101,6 +101,20 @@ class CvComposerTest extends TestCase
         }
     }
 
+    public function test_stray_text_inside_an_item_is_kept_in_order(): void
+    {
+        $parse = fn (string $item) => app(HtmlCvParser::class)
+            ->parse('<body><h2>Proyek</h2><div class="item">' . $item . '</div></body>')['sections'][0]['blocks'][0];
+
+        $block = $parse('<div class="row"><span class="title">A</span><span>Remote</span></div><div class="sub">Peran</div>'
+            . '<p>Teks <b>lepas</b> awal</p><ul><li><b>Satu</b> <b>dua</b></li><li>Induk <ul><li>anak</li></ul></li></ul><div class="sub">Sub kedua</div>akhir');
+        $this->assertSame(['A', 'Peran'], [$block['title'], $block['subtitle']]);
+        $this->assertSame(['Remote', 'Teks lepas awal', 'Satu dua', 'Induk anak', 'Sub kedua', 'akhir'], $block['body']['bullets']);
+
+        $this->assertSame(['paragraph' => 'Satu. Dua.'], $parse('<div class="title">A</div><p>Satu.</p><p>Dua.</p>')['body']);
+        $this->assertNull($parse('<div class="title">A</div>')['body']);
+    }
+
     public function test_unknown_heading_is_kept_as_other(): void
     {
         $parsed = app(HtmlCvParser::class)->parse($this->fixtureHtml());
