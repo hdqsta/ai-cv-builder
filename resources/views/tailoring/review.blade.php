@@ -723,8 +723,8 @@
                             </div>
                             <div class="sm:col-span-2">
                                 <label class="block text-xs font-medium text-slate-400 mb-1">Catatan Akademik / IPK (Opsional)</label>
-                                <input type="text" name="education[{{ $eduIndex }}][notes]" value="{{ $edu['notes'] ?? 'IPK 3.63 / 4.00' }}"
-                                       placeholder="Contoh: IPK 3.63 / 4.00"
+                                <input type="text" name="education[{{ $eduIndex }}][notes]" value="{{ $edu['notes'] ?? '' }}"
+                                       placeholder="Contoh: IPK 3.50 / 4.00"
                                        class="w-full text-xs bg-slate-900 border border-slate-700/80 rounded-xl p-2.5 text-white">
                             </div>
                         </div>
