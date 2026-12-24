@@ -24,7 +24,7 @@ class CvTrackSectionOrderTest extends TestCase
 
     private function profile(): Profile
     {
-        return new Profile(['name' => 'Hatta', 'email' => 'h@example.com', 'phone' => '1', 'location' => 'Palembang', 'links' => []]);
+        return new Profile(['name' => 'Budi', 'email' => 'h@example.com', 'phone' => '1', 'location' => 'Kota Contoh', 'links' => []]);
     }
 
     private function pdfHtml(?string $track): string
@@ -86,7 +86,7 @@ class CvTrackSectionOrderTest extends TestCase
 
     public function test_pdf_and_docx_endpoints_follow_the_session_track(): void
     {
-        Profile::create(['name' => 'Hatta', 'email' => 'h@example.com', 'phone' => '1', 'location' => 'Palembang', 'summary' => 'x', 'links' => []]);
+        Profile::create(['name' => 'Budi', 'email' => 'h@example.com', 'phone' => '1', 'location' => 'Kota Contoh', 'summary' => 'x', 'links' => []]);
         $cv = GeneratedCv::create([
             'job_description' => 'JD', 'target_position' => 'IT Support', 'status' => CvStatus::Review,
             'output_language' => 'id', 'track' => 'ops',

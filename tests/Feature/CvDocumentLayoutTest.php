@@ -17,10 +17,10 @@ class CvDocumentLayoutTest extends TestCase
     private function makeProfile(): Profile
     {
         return Profile::create([
-            'name' => 'M. Hatta Siddiq',
-            'email' => 'hatta@example.com',
+            'name' => 'Budi Contoh',
+            'email' => 'budi@example.com',
             'phone' => '+62 811-0000-0000',
-            'location' => 'Palembang, Indonesia',
+            'location' => 'Kota Contoh, Indonesia',
             'summary' => 'Web Developer',
             'links' => [
                 'https://www.linkedin.com/in/example-candidate',
@@ -33,12 +33,12 @@ class CvDocumentLayoutTest extends TestCase
     private function tailoredCv(): array
     {
         return [
-            'summary' => 'Informatics graduate (D3, GPA 3.63) with hands-on experience building end-to-end web applications.',
+            'summary' => 'Informatics graduate (D3, GPA 3.50) with hands-on experience building end-to-end web applications.',
             'experiences' => [
                 [
                     'source_id' => '1',
-                    'position' => 'Staf Magang – Divisi Pemasaran dan Penjualan',
-                    'company' => 'PT PLN Icon Plus',
+                    'position' => 'Staf Magang – Divisi Operasional',
+                    'company' => 'PT Contoh Jaya',
                     'start_date' => '2025-07-01',
                     'end_date' => '2025-12-01',
                     'bullet_points' => [
@@ -53,7 +53,7 @@ class CvDocumentLayoutTest extends TestCase
             'projects' => [
                 [
                     'source_id' => '2',
-                    'name' => 'SIMONA',
+                    'name' => 'SIPANTAU',
                     'tech_stack' => ['Laravel', 'MySQL'],
                     'bullet_points' => [
                         ['source_bullet_id' => '5', 'content' => 'Built the service activation monitoring system.'],

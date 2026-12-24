@@ -166,8 +166,8 @@ class BenchmarkModelsCommand extends Command
         }
 
         $opsIds = Experience::where('track', 'ops')->pluck('id')->map(fn ($id) => (string) $id)->all();
-        $kaiLeak = $cv->track === 'dev'
-            ? count(array_filter($tailored['experiences'] ?? [], fn ($e) => in_array((string) ($e['source_id'] ?? ''), $opsIds, true) || stripos((string) ($e['company'] ?? ''), 'KAI') !== false))
+        $opsLeak = $cv->track === 'dev'
+            ? count(array_filter($tailored['experiences'] ?? [], fn ($e) => in_array((string) ($e['source_id'] ?? ''), $opsIds, true)))
             : null;
 
         $http = [];
@@ -193,7 +193,7 @@ class BenchmarkModelsCommand extends Command
             'warnings' => count($raw['warnings'] ?? []),
             'projects' => count($tailored['projects'] ?? []),
             'projects_capped' => count($meta['projects_capped'] ?? []),
-            'kai_leak' => $kaiLeak,
+            'ops_leak' => $opsLeak,
             'seconds' => $seconds,
             'http' => $http,
             'tokens' => $tokens,
@@ -255,14 +255,14 @@ class BenchmarkModelsCommand extends Command
                 $m['first_pass_valid'] ? 'ya' : 'tidak', $m['faithfulness_retry'], $m['hard_constraint_error'] ? 'ya' : '-',
                 $m['overclaim'], $m['numbers_verbs'], $m['generic'], $m['summary_claim'], $m['warnings'],
                 $m['projects'] . ($m['projects_capped'] ? " (-{$m['projects_capped']})" : ''),
-                $m['kai_leak'] ?? '-', $m['seconds'],
+                $m['ops_leak'] ?? '-', $m['seconds'],
                 implode(' ', array_map(fn ($k, $v) => "{$k}×{$v}", array_keys($m['http']), $m['http'])),
                 "{$m['tokens']['input']}/{$m['tokens']['output']}/{$m['tokens']['thinking']}",
                 $m['ats_score'] ?? '-',
             ];
         }
 
-        $headers = ['model', 'JD', 'status', 'lolos 1x', 'retry', 'hard err', 'overclaim', 'angka/verb', 'generik', 'klaim summary', 'warning', 'proyek (dipangkas)', 'KAI bocor', 'detik', 'HTTP', 'token in/out/think', 'ATS'];
+        $headers = ['model', 'JD', 'status', 'lolos 1x', 'retry', 'hard err', 'overclaim', 'angka/verb', 'generik', 'klaim summary', 'warning', 'proyek (dipangkas)', 'ops bocor', 'detik', 'HTTP', 'token in/out/think', 'ATS'];
         $md = '# Benchmark model — ' . basename($dir) . "\n\n| " . implode(' | ', $headers) . " |\n|" . str_repeat(' --- |', count($headers)) . "\n";
         foreach ($rows as $row) {
             $md .= '| ' . implode(' | ', array_map(fn ($v) => str_replace('|', '/', (string) $v), $row)) . " |\n";

@@ -31,7 +31,7 @@ class TailoringFaithfulnessTest extends TestCase
             'services.gemini.keys' => ['test-key'],
         ]);
 
-        $this->project = Project::create(['name' => 'SIMONA', 'tech_stack' => ['Laravel', 'MySQL']]);
+        $this->project = Project::create(['name' => 'SIPANTAU', 'tech_stack' => ['Laravel', 'MySQL']]);
         $this->projBulletId = (string) $this->project->bulletPoints()->create([
             'content' => 'Implemented unit tests for the parsing logic.', 'order' => 1,
         ])->id;
@@ -75,7 +75,7 @@ class TailoringFaithfulnessTest extends TestCase
                 'skills_highlighted' => [],
                 'projects' => [[
                     'source_id' => (string) $this->project->id,
-                    'name' => 'SIMONA',
+                    'name' => 'SIPANTAU',
                     'tech_stack' => ['Laravel', 'MySQL'],
                     'bullet_points' => array_values(array_filter([
                         ['source_bullet_id' => $this->projBulletId, 'content' => $projBullet],
@@ -231,7 +231,7 @@ class TailoringFaithfulnessTest extends TestCase
 
         $this->assertStringContainsString('Verb drift', $warnings);
         $this->assertStringContainsString('"documented"', $warnings);
-        $this->assertStringContainsString('projects[SIMONA] bullet #' . $this->projBulletId, $warnings);
+        $this->assertStringContainsString('projects[SIPANTAU] bullet #' . $this->projBulletId, $warnings);
     }
 
     public function test_verb_drift_ignores_verbs_already_in_source_and_plain_rewording(): void
@@ -665,7 +665,7 @@ class TailoringFaithfulnessTest extends TestCase
             $hits = array_values(array_filter($issues, fn ($i) => $i['type'] === 'overclaim' && $i['phrase'] === $word));
 
             $this->assertCount(1, $hits, "'{$word}' should be flagged");
-            $this->assertSame('projects[SIMONA] bullet #' . $this->projBulletId, $hits[0]['location']);
+            $this->assertSame('projects[SIPANTAU] bullet #' . $this->projBulletId, $hits[0]['location']);
         }
     }
 

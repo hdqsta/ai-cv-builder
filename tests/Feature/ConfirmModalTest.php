@@ -47,7 +47,7 @@ class ConfirmModalTest extends TestCase
 
     public function test_delete_forms_use_data_confirm_with_the_original_messages(): void
     {
-        Project::create(['name' => 'SIMONA', 'tech_stack' => ['Laravel']]);
+        Project::create(['name' => 'SIPANTAU', 'tech_stack' => ['Laravel']]);
         Certification::create(['name' => 'Laravel Certified', 'issuer' => 'Laravel LLC', 'year' => '2025']);
         Experience::create(['company' => 'PT Contoh', 'position' => 'Staf', 'start_date' => '2025-01-01', 'end_date' => '2025-06-01']);
         Education::create(['institution' => 'Politeknik', 'degree' => 'D3', 'start_date' => '2021-01-01', 'end_date' => '2024-01-01']);
@@ -69,7 +69,7 @@ class ConfirmModalTest extends TestCase
 
     public function test_review_page_uses_data_confirm_for_retailor_and_clear_prompt(): void
     {
-        Project::create(['name' => 'SIMONA', 'tech_stack' => ['Laravel']]);
+        Project::create(['name' => 'SIPANTAU', 'tech_stack' => ['Laravel']]);
 
         $cv = GeneratedCv::create([
             'job_description' => 'Kami mencari Staf IT yang menguasai troubleshooting perangkat dan dokumentasi teknis.',
@@ -77,7 +77,7 @@ class ConfirmModalTest extends TestCase
             'custom_instructions' => 'Fokus pada Laravel',
             'tailored_cv_raw' => ['tailored_cv' => [
                 'summary' => 'Ringkasan', 'experiences' => [], 'education' => [], 'skills_highlighted' => [],
-                'projects' => [['source_id' => '1', 'name' => 'SIMONA', 'tech_stack' => ['Laravel'],
+                'projects' => [['source_id' => '1', 'name' => 'SIPANTAU', 'tech_stack' => ['Laravel'],
                     'bullet_points' => [['source_bullet_id' => '1', 'content' => 'Poin proyek.']]]],
             ]],
         ]);

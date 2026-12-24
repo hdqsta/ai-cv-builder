@@ -139,7 +139,7 @@ class FinalizeAndPdfTest extends TestCase
         config(['services.gemini.key' => 'mock']);
 
         $project = Project::create([
-            'name' => 'SIMONA',
+            'name' => 'SIPANTAU',
             'tech_stack' => ['Laravel', 'MySQL'],
         ]);
 
@@ -172,7 +172,7 @@ class FinalizeAndPdfTest extends TestCase
 
         $this->assertCount(1, $projects);
         $this->assertSame((string) $project->id, $projects[0]['source_id']);
-        $this->assertSame('SIMONA', $projects[0]['name']);
+        $this->assertSame('SIPANTAU', $projects[0]['name']);
         $this->assertSame(['Laravel', 'MySQL'], $projects[0]['tech_stack']);
         $this->assertSame((string) $bullet->id, $projects[0]['bullet_points'][0]['source_bullet_id']);
 
@@ -186,7 +186,7 @@ class FinalizeAndPdfTest extends TestCase
         config(['services.gemini.key' => 'mock']);
 
         $project = Project::create([
-            'name' => 'SIMONA',
+            'name' => 'SIPANTAU',
             'tech_stack' => ['Laravel'],
         ]);
 
@@ -225,7 +225,7 @@ class FinalizeAndPdfTest extends TestCase
         config(['services.gemini.key' => 'mock']);
 
         $project = Project::create([
-            'name' => 'SIMONA (Sistem Monitoring Aging Aktivasi)',
+            'name' => 'SIPANTAU (Sistem Pemantauan Pesanan)',
             'tech_stack' => ['Laravel'],
         ]);
 
@@ -248,7 +248,7 @@ class FinalizeAndPdfTest extends TestCase
                     'projects' => [
                         [
                             'source_id' => (string) $project->id,
-                            'name' => 'SIMONA (Sistem Monitoring Aging Aktivasi)',
+                            'name' => 'SIPANTAU (Sistem Pemantauan Pesanan)',
                             'tech_stack' => ['Laravel'],
                             'bullet_points' => [
                                 ['source_bullet_id' => (string) $bullet->id, 'content' => 'Membangun dashboard monitoring aktivasi layanan.'],
@@ -299,7 +299,7 @@ class FinalizeAndPdfTest extends TestCase
     public function test_finalize_does_not_duplicate_an_already_included_project(): void
     {
         $project = Project::create([
-            'name' => 'SIMONA',
+            'name' => 'SIPANTAU',
             'tech_stack' => ['Laravel'],
         ]);
 
@@ -317,7 +317,7 @@ class FinalizeAndPdfTest extends TestCase
             'projects' => [
                 [
                     'source_id' => (string) $project->id,
-                    'name' => 'SIMONA',
+                    'name' => 'SIPANTAU',
                     'bullet_points' => [],
                 ],
             ],
@@ -334,12 +334,12 @@ class FinalizeAndPdfTest extends TestCase
     public function test_can_download_pdf_after_finalizing(): void
     {
         Profile::create([
-            'name' => 'Hatta Siddiq',
-            'email' => 'hatta@example.com',
+            'name' => 'Budi Contoh',
+            'email' => 'budi@example.com',
             'phone' => '+628123456789',
             'location' => 'Jakarta, Indonesia',
             'summary' => 'Bio profil',
-            'links' => ['https://linkedin.com/in/hatta'],
+            'links' => ['https://linkedin.com/in/budi-contoh'],
         ]);
 
         Certification::create([
@@ -356,7 +356,7 @@ class FinalizeAndPdfTest extends TestCase
             ],
             'tailored_cv_final' => [
                 'tailored_cv' => [
-                    'summary' => 'Ringkasan final Hatta Siddiq',
+                    'summary' => 'Ringkasan final Budi Contoh',
                     'experiences' => [],
                     'education' => [],
                     'skills_highlighted' => [],

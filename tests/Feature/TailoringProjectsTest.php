@@ -27,7 +27,7 @@ class TailoringProjectsTest extends TestCase
 
         config(['services.gemini.key' => 'test-key', 'services.gemini.keys' => ['test-key']]);
 
-        $this->project = Project::create(['name' => 'SIMONA', 'tech_stack' => ['Laravel', 'MySQL']]);
+        $this->project = Project::create(['name' => 'SIPANTAU', 'tech_stack' => ['Laravel', 'MySQL']]);
         $this->b1 = (string) $this->project->bulletPoints()->create(['content' => 'Implemented unit tests for the parsing logic.', 'order' => 1])->id;
         $this->b2 = (string) $this->project->bulletPoints()->create(['content' => 'Built a dashboard that tracks 250 service activations.', 'order' => 2])->id;
     }
@@ -52,7 +52,7 @@ class TailoringProjectsTest extends TestCase
     {
         $payload = ['projects' => [[
             'source_id' => (string) $this->project->id,
-            'name' => 'SIMONA',
+            'name' => 'SIPANTAU',
             'tech_stack' => $techStack ?? ['Laravel', 'MySQL'],
             'bullet_points' => array_map(
                 fn ($id, $content) => ['source_bullet_id' => (string) $id, 'content' => $content],
@@ -99,7 +99,7 @@ class TailoringProjectsTest extends TestCase
         Http::assertSentCount(2);
         $correction = Http::recorded()[1][0]->data()['contents'][0]['parts'][0]['text'];
         $this->assertStringContainsString('CORRECTION ROUND', $correction);
-        $this->assertStringContainsString('[projects[SIMONA] bullet #' . $this->b1 . '] "documented"', $correction);
+        $this->assertStringContainsString('[projects[SIPANTAU] bullet #' . $this->b1 . '] "documented"', $correction);
 
         $this->assertSame(
             ['Implemented unit tests for the parsing logic.', 'Built a dashboard that tracks 250 service activations.'],
@@ -176,7 +176,7 @@ class TailoringProjectsTest extends TestCase
         // 2 source bullets; AI answers with 4 (two without a source id, one duplicate source).
         $inflated = ['candidates' => [['content' => ['parts' => [['text' => json_encode(['projects' => [[
             'source_id' => (string) $this->project->id,
-            'name' => 'SIMONA',
+            'name' => 'SIPANTAU',
             'tech_stack' => ['Laravel'],
             'bullet_points' => [
                 ['source_bullet_id' => $this->b1, 'content' => 'Wrote unit tests covering the parsing logic.'],
@@ -236,7 +236,7 @@ class TailoringProjectsTest extends TestCase
         $result = app(TailoringEngine::class)->tailorProjects($cv, $this->masterProjects());
 
         $id = (string) $this->project->id;
-        $this->assertSame(['name' => 'SIMONA', 'reason' => 'api_error'], $result['failed'][$id]);
+        $this->assertSame(['name' => 'SIPANTAU', 'reason' => 'api_error'], $result['failed'][$id]);
         $this->assertSame('Implemented unit tests for the parsing logic.', $result['projects'][0]['bullet_points'][0]['content']);
 
         $meta = $cv->refresh()->tailored_cv_raw['meta'];
@@ -267,11 +267,11 @@ class TailoringProjectsTest extends TestCase
         ]);
 
         $response->assertRedirect(route('tailoring.review', $cv));
-        $this->assertStringContainsString('SIMONA belum diterjemahkan karena panggilan AI gagal', session('success'));
+        $this->assertStringContainsString('SIPANTAU belum diterjemahkan karena panggilan AI gagal', session('success'));
 
         $this->get(route('tailoring.review', $cv))
             ->assertOk()
-            ->assertSee('Proyek SIMONA belum diterjemahkan karena panggilan AI gagal');
+            ->assertSee('Proyek SIPANTAU belum diterjemahkan karena panggilan AI gagal');
 
         // A later successful tailoring clears the flag and the warning.
         $this->assertTrue(app(TailoringEngine::class)->retailorSessionProjects($cv->refresh()));
@@ -281,10 +281,10 @@ class TailoringProjectsTest extends TestCase
 
     public function test_project_missing_from_ai_output_is_reported_not_silently_dropped(): void
     {
-        $other = Project::create(['name' => 'Prebilling', 'tech_stack' => ['PHP']]);
-        $otherBullet = (string) $other->bulletPoints()->create(['content' => 'Mengecek data prebilling.', 'order' => 1])->id;
+        $other = Project::create(['name' => 'Tagihanku', 'tech_stack' => ['PHP']]);
+        $otherBullet = (string) $other->bulletPoints()->create(['content' => 'Mengecek data tagihan.', 'order' => 1])->id;
 
-        // AI only answers for SIMONA.
+        // AI only answers for SIPANTAU.
         $this->fakeSequence($this->reply([
             $this->b1 => 'Wrote unit tests covering the parsing logic.',
             $this->b2 => 'Built a dashboard that tracks 250 service activations.',

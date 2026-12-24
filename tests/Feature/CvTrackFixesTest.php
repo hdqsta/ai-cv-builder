@@ -29,16 +29,16 @@ class CvTrackFixesTest extends TestCase
     {
         parent::setUp();
 
-        Profile::create(['name' => 'Hatta', 'email' => 'h@example.com', 'phone' => '1', 'location' => 'Palembang', 'summary' => 'Bio', 'links' => []]);
-        Education::create(['institution' => 'Polsri', 'degree' => 'D3 Manajemen Informatika', 'start_date' => '2021-01-01']);
+        Profile::create(['name' => 'Budi', 'email' => 'h@example.com', 'phone' => '1', 'location' => 'Kota Contoh', 'summary' => 'Bio', 'links' => []]);
+        Education::create(['institution' => 'Politeknik Contoh', 'degree' => 'D3 Manajemen Informatika', 'start_date' => '2021-01-01']);
         Skill::create(['name' => 'MySQL', 'category' => 'Database']);
 
-        $this->experience = Experience::create(['company' => 'KAI Services', 'position' => 'Coal Loading Inspector', 'start_date' => '2025-01-01', 'end_date' => '2025-12-01', 'track' => 'ops']);
+        $this->experience = Experience::create(['company' => 'PT Contoh Logistik', 'position' => 'Staf Operasional Gudang', 'start_date' => '2025-01-01', 'end_date' => '2025-12-01', 'track' => 'ops']);
         $this->experience->bulletPoints()->create(['content' => 'Melaporkan status muat secara real-time kepada supervisor.', 'order' => 0]);
 
-        foreach (['SIMONA', 'Prebilling', 'DocSort'] as $name) {
+        foreach (['SIPANTAU', 'Tagihanku', 'ArsipKu'] as $name) {
             $project = Project::create(['name' => $name, 'tech_stack' => ['Laravel']]);
-            $extra = $name === 'DocSort' ? ' dengan antrean pemrosesan multi-worker' : '';
+            $extra = $name === 'ArsipKu' ? ' dengan antrean pemrosesan multi-worker' : '';
             $project->bulletPoints()->create(['content' => "Membangun sistem {$name} berbasis Laravel{$extra}.", 'order' => 0]);
             $this->projects[] = $project->load('bulletPoints');
         }
@@ -51,7 +51,7 @@ class CvTrackFixesTest extends TestCase
         return ['headline' => 'IT Support', 'gaps' => [], 'suggestions' => [], 'tailored_cv' => [
             'summary' => $summary,
             'experiences' => [[
-                'source_id' => (string) $this->experience->id, 'company' => 'KAI Services', 'position' => 'Coal Loading Inspector',
+                'source_id' => (string) $this->experience->id, 'company' => 'PT Contoh Logistik', 'position' => 'Staf Operasional Gudang',
                 'start_date' => '2025-01-01', 'end_date' => '2025-12-01',
                 'bullet_points' => [['source_bullet_id' => (string) $bullet->id, 'content' => $bullet->content]],
             ]],
@@ -90,9 +90,9 @@ class CvTrackFixesTest extends TestCase
         app(TailoringEngine::class)->generate($cv);
         $raw = $cv->refresh()->tailored_cv_raw;
 
-        $this->assertSame(['SIMONA', 'Prebilling'], array_column($raw['tailored_cv']['projects'], 'name'));
-        $this->assertSame('DocSort', $raw['meta']['projects_capped'][0]['name']);
-        $this->assertNotEmpty(array_filter($raw['warnings'], fn ($w) => str_contains($w, 'dipangkas otomatis: DocSort')));
+        $this->assertSame(['SIPANTAU', 'Tagihanku'], array_column($raw['tailored_cv']['projects'], 'name'));
+        $this->assertSame('ArsipKu', $raw['meta']['projects_capped'][0]['name']);
+        $this->assertNotEmpty(array_filter($raw['warnings'], fn ($w) => str_contains($w, 'dipangkas otomatis: ArsipKu')));
     }
 
     public function test_dev_generation_keeps_three_projects(): void
@@ -124,7 +124,7 @@ class CvTrackFixesTest extends TestCase
 
         $cv->refresh();
         $this->assertCount(2, $cv->tailored_cv_final['tailored_cv']['projects']);
-        $this->assertNotEmpty(array_filter($cv->tailored_cv_raw['warnings'], fn ($w) => str_contains($w, 'DocSort')));
+        $this->assertNotEmpty(array_filter($cv->tailored_cv_raw['warnings'], fn ($w) => str_contains($w, 'ArsipKu')));
     }
 
     // ---- 3. summary competence claims -------------------------------------
@@ -138,7 +138,7 @@ class CvTrackFixesTest extends TestCase
 
     public function test_summary_competence_only_backed_by_a_dropped_project_is_warned_not_blocked(): void
     {
-        // Session #66 shape: "antrean" exists only in DocSort, which is not in the CV.
+        // Session #66 shape: "antrean" exists only in ArsipKu, which is not in the CV.
         $this->fakeGemini($this->aiPayload(self::QUEUE_SUMMARY));
         $cv = $this->makeSession('ops');
 
@@ -153,7 +153,7 @@ class CvTrackFixesTest extends TestCase
     public function test_summary_competence_backed_by_a_used_project_is_not_warned(): void
     {
         $this->experience->update(['track' => 'all']);
-        $this->fakeGemini($this->aiPayload(self::QUEUE_SUMMARY)); // dev keeps DocSort in the CV
+        $this->fakeGemini($this->aiPayload(self::QUEUE_SUMMARY)); // dev keeps ArsipKu in the CV
         $cv = $this->makeSession('dev');
 
         app(TailoringEngine::class)->generate($cv);

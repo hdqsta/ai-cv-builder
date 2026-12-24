@@ -5,7 +5,7 @@ Main Hub: [[AI_CV_Builder_Graph]] | Related Nodes: [[ERD_AI_CV_Builder]], [[Task
 
 **Versi:** 1.0 (MVP)  
 **Tanggal:** 12 Juli 2026  
-**Author:** Hatta Siddiq  
+**Author:** hdqsta  
 
 ---
 

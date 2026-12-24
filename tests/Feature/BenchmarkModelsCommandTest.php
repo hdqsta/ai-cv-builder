@@ -18,7 +18,7 @@ class BenchmarkModelsCommandTest extends TestCase
             'metrics' => [
                 'status' => 'review', 'first_pass_valid' => true, 'faithfulness_retry' => 'none', 'hard_constraint_error' => false,
                 'overclaim' => 1, 'numbers_verbs' => 0, 'generic' => 0, 'summary_claim' => 1, 'warnings' => 2,
-                'projects' => 2, 'projects_capped' => 1, 'kai_leak' => null, 'seconds' => 9.5,
+                'projects' => 2, 'projects_capped' => 1, 'ops_leak' => null, 'seconds' => 9.5,
                 'http' => ['503' => 1, '200' => 1], 'tokens' => ['input' => 100, 'output' => 50, 'thinking' => 0], 'ats_score' => 72,
             ],
         ]));

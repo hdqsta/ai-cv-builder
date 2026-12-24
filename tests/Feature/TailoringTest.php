@@ -353,7 +353,7 @@ class TailoringTest extends TestCase
                 'experiences' => [],
                 'projects' => [
                     [
-                        'name' => 'SIMONA (Sistem Monitoring Aging Aktivasi)',
+                        'name' => 'SIPANTAU (Sistem Pemantauan Pesanan)',
                         'bullet_points' => [['content' => 'Mengembangkan platform pembuat CV berbasis AI.']],
                     ],
                 ],
@@ -372,7 +372,7 @@ class TailoringTest extends TestCase
             'experiences' => [],
             'projects' => [
                 [
-                    'name' => 'SIMONA (Service Activation Aging Monitoring System)',
+                    'name' => 'SIPANTAU (Order Monitoring System)',
                     'bullet_points' => [['content' => 'Developed an AI-powered CV builder.']],
                 ],
             ],
@@ -454,7 +454,7 @@ class TailoringTest extends TestCase
     public function test_review_page_lists_master_projects_for_reselection(): void
     {
         \App\Models\Project::create([
-            'name' => 'SIMONA',
+            'name' => 'SIPANTAU',
             'tech_stack' => ['Laravel', 'MySQL'],
         ]);
 
@@ -464,7 +464,7 @@ class TailoringTest extends TestCase
 
         $response->assertOk();
         $response->assertSee('Pilih Ulang Proyek dari Master Profile');
-        $response->assertSee('SIMONA');
+        $response->assertSee('SIPANTAU');
         $response->assertSee('name="add_project_ids[]"', false);
     }
 
@@ -480,7 +480,7 @@ class TailoringTest extends TestCase
                     'projects' => [
                         [
                             'source_id' => '1',
-                            'name' => 'SIMONA',
+                            'name' => 'SIPANTAU',
                             'tech_stack' => ['Laravel'],
                             'bullet_points' => [['source_bullet_id' => '11', 'content' => 'Poin proyek.']],
                         ],

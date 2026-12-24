@@ -63,7 +63,7 @@ LANGKAH AWAL:
     - Ambil profile + certifications (query langsung), gabung dengan
       tailored_cv_final, render ke view pdf.cv-template
     - Generate via DomPDF, return sebagai download response
-      (nama file: slug nama profile + tanggal, misal `CV_HattaSiddiq_2026-07-24.pdf`)
+      (nama file: slug nama profile + tanggal, misal `CV_BudiContoh_2026-07-24.pdf`)
 
 7. Tombol "Download PDF" di halaman review — tampil/aktif HANYA kalau
    `tailored_cv_final` sudah ada (cek di Blade dengan @if)

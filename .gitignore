@@ -39,7 +39,9 @@ Thumbs.db
 *.sqlite
 *.sqlite-journal
 *.sql
+*.sqlite-journal.*
 /database/backups
+/_to_delete/
 
 # Local backups & generated outputs
 *.bak-*

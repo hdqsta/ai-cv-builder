@@ -25,8 +25,8 @@ class MockGuardAndExportTest extends TestCase
         config(['services.cv_export.save_dir' => $this->saveDir]);
 
         Profile::create([
-            'name' => 'Hatta Siddiq',
-            'email' => 'hatta@example.com',
+            'name' => 'Budi Contoh',
+            'email' => 'budi@example.com',
             'phone' => '+628123456789',
             'location' => 'Jakarta',
             'summary' => 'Bio',

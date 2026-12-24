@@ -24,9 +24,9 @@ class CvTrackTest extends TestCase
     {
         parent::setUp();
 
-        Profile::create(['name' => 'Hatta', 'email' => 'h@example.com', 'phone' => '1', 'location' => 'Palembang', 'summary' => 'Bio', 'links' => []]);
+        Profile::create(['name' => 'Budi', 'email' => 'h@example.com', 'phone' => '1', 'location' => 'Kota Contoh', 'summary' => 'Bio', 'links' => []]);
 
-        foreach (['all' => 'Magang PLN', 'dev' => 'Freelance Dev', 'ops' => 'KAI Services'] as $track => $company) {
+        foreach (['all' => 'Magang Contoh', 'dev' => 'Freelance Dev', 'ops' => 'PT Contoh Logistik'] as $track => $company) {
             $exp = Experience::create(['company' => $company, 'position' => 'Staf', 'start_date' => '2025-01-01', 'track' => $track]);
             $exp->bulletPoints()->create(['content' => "Bullet {$company}", 'order' => 0]);
         }
@@ -40,7 +40,7 @@ class CvTrackTest extends TestCase
     private function prompt(string $lang, string $custom, ?string $track = null): string
     {
         Carbon::setTestNow('2026-01-01 00:00:00');
-        $profile = ['experiences' => [['id' => '1', 'company' => 'KAI Services', 'position' => 'Staf', 'start_date' => '2025-01-01', 'end_date' => null, 'bullet_points' => [['id' => '1', 'content' => 'Shift malam']]]], 'education' => [['id' => '1', 'institution' => 'Polsri', 'degree' => 'D3 Manajemen Informatika', 'notes' => 'IPK 3.63 / 4.00']], 'skills' => [], 'projects' => []];
+        $profile = ['experiences' => [['id' => '1', 'company' => 'PT Contoh Logistik', 'position' => 'Staf', 'start_date' => '2025-01-01', 'end_date' => null, 'bullet_points' => [['id' => '1', 'content' => 'Shift malam']]]], 'education' => [['id' => '1', 'institution' => 'Politeknik Contoh', 'degree' => 'D3 Manajemen Informatika', 'notes' => 'IPK 3.50 / 4.00']], 'skills' => [], 'projects' => []];
         $engine = app(TailoringEngine::class);
         $args = [$profile, 'JD contoh: Backend Developer Laravel', $lang, $custom];
         if ($track !== null) {
@@ -52,21 +52,21 @@ class CvTrackTest extends TestCase
 
     public function test_dev_track_excludes_ops_experiences(): void
     {
-        $this->assertEqualsCanonicalizing(['Magang PLN', 'Freelance Dev'], $this->companies('dev'));
+        $this->assertEqualsCanonicalizing(['Magang Contoh', 'Freelance Dev'], $this->companies('dev'));
     }
 
     public function test_ops_track_excludes_dev_experiences(): void
     {
-        $this->assertEqualsCanonicalizing(['Magang PLN', 'KAI Services'], $this->companies('ops'));
+        $this->assertEqualsCanonicalizing(['Magang Contoh', 'PT Contoh Logistik'], $this->companies('ops'));
     }
 
     public function test_all_experiences_appear_in_both_tracks_and_scoring_payload_is_filtered(): void
     {
-        $this->assertContains('Magang PLN', $this->companies('dev'));
-        $this->assertContains('Magang PLN', $this->companies('ops'));
+        $this->assertContains('Magang Contoh', $this->companies('dev'));
+        $this->assertContains('Magang Contoh', $this->companies('ops'));
 
         $scoring = app(MasterProfileFormatter::class)->toScoringPayloadFromMaster('ops')['tailored_cv_data']['experiences'];
-        $this->assertEqualsCanonicalizing(['Magang PLN', 'KAI Services'], array_column($scoring, 'company'));
+        $this->assertEqualsCanonicalizing(['Magang Contoh', 'PT Contoh Logistik'], array_column($scoring, 'company'));
     }
 
     public function test_dev_prompt_is_byte_identical_to_pre_track_prompt(): void
@@ -115,15 +115,15 @@ class CvTrackTest extends TestCase
     public function test_refine_and_retailor_use_the_stored_track(): void
     {
         config(['services.gemini.key' => 'mock']);
-        Education::create(['institution' => 'Polsri', 'degree' => 'D3', 'start_date' => '2020-01-01']);
-        $project = Project::create(['name' => 'SIMONA', 'tech_stack' => ['Laravel']]);
+        Education::create(['institution' => 'Politeknik Contoh', 'degree' => 'D3', 'start_date' => '2020-01-01']);
+        $project = Project::create(['name' => 'SIPANTAU', 'tech_stack' => ['Laravel']]);
         $project->bulletPoints()->create(['content' => 'Built monitoring', 'order' => 0]);
 
         $cv = GeneratedCv::create(['job_description' => self::JD, 'target_position' => 'IT Support', 'track' => 'ops', 'status' => CvStatus::Review]);
 
         $this->post(route('tailoring.refine', $cv), ['custom_instructions' => 'Lebih ringkas'])->assertRedirect();
         $companies = array_column($cv->refresh()->tailored_cv_raw['tailored_cv']['experiences'], 'company');
-        $this->assertEqualsCanonicalizing(['Magang PLN', 'KAI Services'], $companies);
+        $this->assertEqualsCanonicalizing(['Magang Contoh', 'PT Contoh Logistik'], $companies);
 
         // Retailor must load the master profile with the session track, not the default.
         $this->partialMock(MasterProfileFormatter::class, function ($mock) {
@@ -131,7 +131,7 @@ class CvTrackTest extends TestCase
             $mock->shouldReceive('toTailoringPayload')->with(\Mockery::not('ops'))->never();
         });
 
-        $cv->update(['tailored_cv_final' => ['tailored_cv' => ['summary' => 'x', 'experiences' => [], 'projects' => [['source_id' => (string) $project->id, 'name' => 'SIMONA', 'bullet_points' => []]]]]]);
+        $cv->update(['tailored_cv_final' => ['tailored_cv' => ['summary' => 'x', 'experiences' => [], 'projects' => [['source_id' => (string) $project->id, 'name' => 'SIPANTAU', 'bullet_points' => []]]]]]);
         $this->post(route('tailoring.projects.retailor', $cv))->assertRedirect();
     }
 }
