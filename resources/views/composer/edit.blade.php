@@ -206,7 +206,7 @@
             </p>
         @endif
 
-        <form action="{{ route('composer.update', $document) }}" method="POST" class="grid grid-cols-1 gap-3.5">
+        <form action="{{ route('composer.update', $document) }}" method="POST" enctype="multipart/form-data" class="grid grid-cols-1 gap-3.5">
             @csrf
             @method('PATCH')
             <h2 class="font-semibold">Header dan pengaturan</h2>
@@ -230,25 +230,22 @@
             <label class="block text-sm font-medium text-ink-2">Kontak (satu per baris)
                 <textarea name="contact" rows="4" class="{{ $input }}">{{ old('contact', implode("\n", $header['contact'] ?? [])) }}</textarea>
             </label>
-            <label class="flex items-center gap-2 text-sm">
-                <input type="hidden" name="show_photo" value="0">
-                <input type="checkbox" name="show_photo" value="1" @checked($document->show_photo)>
-                Tampilkan foto di PDF
-            </label>
+            <div class="grid grid-cols-1 gap-2">
+                <label for="photo" class="text-sm font-medium text-ink-2">Foto (jpg/png, maks 2 MB)</label>
+                @if ($photoSrc)
+                    <img src="{{ $photoSrc }}" alt="Foto CV" class="w-16 h-20 object-cover rounded-sm border border-line">
+                @else
+                    <p class="text-sm text-ink-3">Belum ada foto.</p>
+                @endif
+                <input id="photo" type="file" name="photo" accept="image/jpeg,image/png" class="w-full"
+                       onchange="if (this.files.length) this.form.querySelector('[type=checkbox][name=show_photo]').checked = true">
+                <label class="flex items-center gap-2 text-sm">
+                    <input type="hidden" name="show_photo" value="0">
+                    <input type="checkbox" name="show_photo" value="1" @checked(old('show_photo', $document->show_photo))>
+                    Tampilkan foto di PDF
+                </label>
+            </div>
             <div><button type="submit" class="btn btn-primary">Simpan</button></div>
-        </form>
-
-        <form action="{{ route('composer.photo', $document) }}" method="POST" enctype="multipart/form-data" class="grid grid-cols-1 gap-3 border-t border-line pt-6">
-            @csrf
-            <h2 class="font-semibold">Foto</h2>
-            @if ($photoSrc)
-                <img src="{{ $photoSrc }}" alt="Foto CV" class="w-16 h-20 object-cover rounded-sm border border-line">
-            @else
-                <p class="text-sm text-ink-3">Belum ada foto.</p>
-            @endif
-            <label for="photo" class="text-sm font-medium text-ink-2">Foto (jpg/png, maks 2 MB)</label>
-            <input id="photo" type="file" name="photo" accept="image/jpeg,image/png" required class="w-full">
-            <div><button type="submit" class="btn">Unggah</button></div>
         </form>
     </aside>
 </div>

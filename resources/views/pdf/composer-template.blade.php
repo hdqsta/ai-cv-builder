@@ -13,8 +13,10 @@
   .headline { font-size: 8.8pt; color: #333; margin-bottom: 5px; }
   .contact { font-size: 7.6pt; color: #222; }
   .contact span { margin-right: 9px; white-space: nowrap; }
-  .photo { position: absolute; top: 0; right: 0; width: 22mm; height: 29mm; object-fit: cover; }
-  .has-photo { padding-right: 26mm; }
+  .photo { position: absolute; top: 0; right: 0; max-width: 22mm; max-height: 29mm; }
+  .has-photo { margin-right: 26mm; min-height: 28mm; }
+  .has-photo .contact { word-wrap: break-word; }
+  .has-photo .contact span { white-space: normal; }
   h2 { font-size: 8.2pt; letter-spacing: 1.2px; text-transform: uppercase; margin: 10.1px 0 5px; padding-bottom: 2.5px; border-bottom: 1.1px solid #111; }
   p { margin: 0; }
   .item { margin-bottom: 5.9px; page-break-inside: avoid; }

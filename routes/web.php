@@ -78,7 +78,6 @@ Route::controller(\App\Http\Controllers\CvComposerController::class)->prefix('co
     Route::post('/sections/{section}/suggest', 'suggestOrder')->name('sections.suggest');
     Route::get('/{document}', 'edit')->name('edit');
     Route::patch('/{document}', 'update')->name('update');
-    Route::post('/{document}/photo', 'photo')->name('photo');
     Route::post('/{document}/reorder', 'reorder')->name('reorder');
     Route::post('/{document}/duplicate', 'duplicate')->name('duplicate');
     Route::delete('/{document}', 'destroy')->name('destroy');

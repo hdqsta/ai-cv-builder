@@ -244,9 +244,10 @@ class CvComposerTest extends TestCase
         Storage::fake('public');
         $document = $this->importFixture();
 
-        $this->post(route('composer.photo', $document), [
-            'photo' => UploadedFile::fake()->createWithContent('foto.png', base64_decode(self::PNG)),
-        ])->assertSessionHasNoErrors();
+        $save = fn (array $extra) => $this->patch(route('composer.update', $document), ['name' => 'Dev', 'language' => 'id'] + $extra);
+        $photo = fn () => UploadedFile::fake()->createWithContent('foto.png', base64_decode(self::PNG));
+
+        $save(['photo' => $photo()])->assertSessionHasNoErrors();
 
         $document->refresh();
         Storage::disk('public')->assertExists($document->photo_path);
@@ -256,6 +257,16 @@ class CvComposerTest extends TestCase
 
         $document->update(['show_photo' => true]);
         $this->view('pdf.composer-template', CvComposerController::pdfViewData($document))->assertSee('data:image/png;base64', false);
+
+        // Saving without a file keeps the photo; a new file replaces it.
+        $first = $document->photo_path;
+        $save(['show_photo' => 1]);
+        $this->assertSame($first, $document->fresh()->photo_path);
+        $save(['show_photo' => 1, 'photo' => $photo()]);
+        Storage::disk('public')->assertMissing($first);
+        Storage::disk('public')->assertExists($document->fresh()->photo_path);
+
+        $save(['photo' => UploadedFile::fake()->create('cv.pdf', 10)])->assertSessionHasErrors('photo');
     }
 
     public function test_feature_never_calls_gemini_or_any_http_api(): void

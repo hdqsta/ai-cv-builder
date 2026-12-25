@@ -4,7 +4,6 @@ namespace App\Http\Controllers;
 
 use App\Http\Requests\ImportCvDocumentRequest;
 use App\Http\Requests\ReorderCvDocumentRequest;
-use App\Http\Requests\UploadCvPhotoRequest;
 use App\Models\CvBlock;
 use App\Models\CvDocument;
 use App\Models\CvSection;
@@ -91,7 +90,11 @@ class CvComposerController extends Controller
             'contact' => ['nullable', 'string', 'max:2000'],
             'show_photo' => ['nullable', 'boolean'],
             'language' => ['required', 'in:id,en'],
+            'photo' => ['nullable', 'image', 'mimes:jpg,jpeg,png', 'max:2048'],
         ]);
+
+        $oldPhoto = $document->photo_path;
+        $newPhoto = $request->file('photo')?->store('cv-photos', 'public');
 
         $document->update([
             'name' => $data['name'],
@@ -102,21 +105,14 @@ class CvComposerController extends Controller
             ],
             'show_photo' => $request->boolean('show_photo'),
             'language' => $data['language'],
+            'photo_path' => $newPhoto ?: $oldPhoto,
         ]);
 
-        return back()->with('success', 'Dokumen disimpan.');
-    }
-
-    public function photo(UploadCvPhotoRequest $request, CvDocument $document)
-    {
-        $old = $document->photo_path;
-        $document->update(['photo_path' => $request->file('photo')->store('cv-photos', 'public')]);
-
-        if ($old) {
-            Storage::disk('public')->delete($old);
+        if ($newPhoto && $oldPhoto) {
+            Storage::disk('public')->delete($oldPhoto);
         }
 
-        return back()->with('success', 'Foto diunggah. Nyalakan "Tampilkan foto" untuk memakainya di PDF.');
+        return back()->with('success', 'Dokumen disimpan.');
     }
 
     public function reorder(ReorderCvDocumentRequest $request, CvDocument $document)
